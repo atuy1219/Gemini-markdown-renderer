@@ -5,6 +5,8 @@ import { MAX_CODE, hasMarkdown, normalizeLanguage, safeDiagram, hasFootnotePair,
 const OWN = 'data-gmr-owned', HIDDEN = 'data-gmr-hidden';
 const ROOT = 'model-response message-content .markdown, model-response message-content.markdown, model-response .presented-response-container .markdown';
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const QUEUE_TIMEOUT_MS = 60000;
+const EXEC_TIMEOUT_MS = 15000;
 const entries = new Map();
 const settledMermaidCache = new WeakMap();
 const pending = new Set();
@@ -17,7 +19,18 @@ const workerQueue = [];
 const pendingRenders = new Map();
 let renderSeq = 0;
 
-const dark = () => document.documentElement.classList.contains('dark-theme') || document.body?.classList.contains('dark-theme') || matchMedia('(prefers-color-scheme: dark)').matches;
+const darkMedia = matchMedia('(prefers-color-scheme: dark)');
+function isDarkTheme() {
+  const nodes = [document.documentElement, document.body];
+  for (const n of nodes) {
+    if (!n) continue;
+    if (n.classList.contains('dark-theme') || n.getAttribute('data-theme') === 'dark') return true;
+    if (n.classList.contains('light-theme') || n.getAttribute('data-theme') === 'light') return false;
+  }
+  return darkMedia.matches;
+}
+let lastTheme = isDarkTheme();
+
 const own = node => { node.setAttribute(OWN, ''); return node; };
 const isOwn = n => (n.nodeType === 1 ? n : n.parentElement)?.closest(`[${OWN}]`);
 
@@ -67,9 +80,16 @@ function flushWorkerQueue() {
   if (!workerReady || !workerFrame?.contentWindow) return;
   while (workerQueue.length) {
     const msg = workerQueue.shift();
-    if (!pendingRenders.has(msg.id)) continue;
+    const req = pendingRenders.get(msg.id);
+    if (!req) continue;
+    req.sent = true;
     workerFrame.contentWindow.postMessage(msg, '*');
   }
+}
+
+function clearReqTimeouts(req) {
+  if (req.queueTimeout) { clearTimeout(req.queueTimeout); req.queueTimeout = 0; }
+  if (req.execTimeout) { clearTimeout(req.execTimeout); req.execTimeout = 0; }
 }
 
 window.addEventListener('message', e => {
@@ -81,7 +101,21 @@ window.addEventListener('message', e => {
   }
   const req = pendingRenders.get(e.data?.id);
   if (!req || e.data?.nonce !== req.nonce) return;
-  clearTimeout(req.timeout);
+  if (e.data.type === 'gmr:started') {
+    if (req.queueTimeout) { clearTimeout(req.queueTimeout); req.queueTimeout = 0; }
+    if (!req.execTimeout) {
+      req.execTimeout = setTimeout(() => {
+        pendingRenders.delete(req.id);
+        workerFrame?.contentWindow?.postMessage({ type: 'gmr:cancel', id: req.id, nonce: req.nonce }, '*');
+        const err = new Error('Sandbox render timed out (15s)');
+        err.stage = 'timeout';
+        err.diagramType = null;
+        req.reject(err);
+      }, EXEC_TIMEOUT_MS);
+    }
+    return;
+  }
+  clearReqTimeouts(req);
   pendingRenders.delete(req.id);
   if (e.data.type === 'gmr:not-mermaid') {
     req.resolve({ notMermaid: true });
@@ -99,23 +133,35 @@ function renderMermaidInSandbox(text, isDark, { autoDetect = false } = {}) {
   ensureWorker();
   const id = ++renderSeq;
   const nonce = crypto.randomUUID();
-  let timeout = 0;
+  const req = { id, nonce, sent: false, queueTimeout: 0, execTimeout: 0, resolve: null, reject: null };
   const promise = new Promise((resolve, reject) => {
-    timeout = setTimeout(() => {
+    req.resolve = resolve;
+    req.reject = reject;
+    req.queueTimeout = setTimeout(() => {
       pendingRenders.delete(id);
-      const err = new Error('Sandbox render timed out (15s)');
+      if (req.sent) workerFrame?.contentWindow?.postMessage({ type: 'gmr:cancel', id, nonce }, '*');
+      const err = new Error('Sandbox queue timed out (60s)');
       err.stage = 'timeout';
       err.diagramType = null;
       reject(err);
-    }, 15000);
-    pendingRenders.set(id, { id, nonce, timeout, resolve, reject });
+    }, QUEUE_TIMEOUT_MS);
+    pendingRenders.set(id, req);
     const msg = { type: 'gmr:render', id, nonce, text, dark: isDark, autoDetect };
-    if (workerReady && workerFrame?.contentWindow) workerFrame.contentWindow.postMessage(msg, '*');
-    else workerQueue.push(msg);
+    if (workerReady && workerFrame?.contentWindow) {
+      req.sent = true;
+      workerFrame.contentWindow.postMessage(msg, '*');
+    } else {
+      workerQueue.push(msg);
+    }
   });
   const cancel = () => {
-    const req = pendingRenders.get(id);
-    if (req) { clearTimeout(req.timeout); pendingRenders.delete(id); }
+    const active = pendingRenders.get(id);
+    if (!active) return;
+    clearReqTimeouts(active);
+    pendingRenders.delete(id);
+    if (active.sent && workerFrame?.contentWindow) {
+      workerFrame.contentWindow.postMessage({ type: 'gmr:cancel', id, nonce }, '*');
+    }
   };
   return { promise, cancel };
 }
@@ -220,7 +266,12 @@ function textWithBreaks(node) {
   return Array.from(node.childNodes, textWithBreaks).join('');
 }
 function plain(el) {
-  return Array.from(el.querySelectorAll('*')).every(n => n.tagName === 'BR' || n.hasAttribute(OWN) || isOwn(n));
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
+  let n;
+  while ((n = walker.nextNode())) {
+    if (n.tagName !== 'BR' && !n.hasAttribute(OWN) && !isOwn(n)) return false;
+  }
+  return true;
 }
 function firstTextNode(node) {
   if (node.nodeType === Node.TEXT_NODE) return node.nodeValue?.trim() ? node : null;
@@ -258,7 +309,7 @@ function plainCode(text, lang) {
   return pre;
 }
 
-function diagram(text, fallback = null, { headerSlot = null, autoDetect = false, onReady = () => {}, onNotMermaid = () => {}, onFail = () => {}, onToggle = () => {} } = {}) {
+function diagram(text, fallback = null, { headerSlot = null, isDark = isDarkTheme(), autoDetect = false, onReady = () => {}, onNotMermaid = () => {}, onFail = () => {}, onToggle = () => {} } = {}) {
   if (!safeDiagram(text)) return { view: fallback, dispose: () => {} };
   const view = document.createElement('div'); view.className = 'gmr-diagram';
   if (!fallback) view.classList.add('gmr-diagram-pending');
@@ -285,7 +336,7 @@ function diagram(text, fallback = null, { headerSlot = null, autoDetect = false,
   }
 
   let ready = false, disposed = false, showingCode = false;
-  const job = renderMermaidInSandbox(text, dark(), { autoDetect });
+  const job = renderMermaidInSandbox(text, isDark, { autoDetect });
 
   toggle.addEventListener('click', e => {
     e.preventDefault();
@@ -333,7 +384,7 @@ function diagram(text, fallback = null, { headerSlot = null, autoDetect = false,
     console.warn(`[GMR] Mermaid render failed (type=${dtype}, stage=${stage}): ${detail}`);
     if (mountedInHeader) toggle.remove();
     if (labelEl && originalLabel !== null) labelEl.textContent = originalLabel;
-    onFail();
+    onFail(err);
   });
 
   if (bar && fallback) view.append(bar, body, fallback);
@@ -352,7 +403,7 @@ function diagram(text, fallback = null, { headerSlot = null, autoDetect = false,
   };
 }
 
-function renderMarkdown(text) {
+function renderMarkdown(text, isDark) {
   const result = document.createElement('div'); result.className = 'gmr-markdown';
   const html = parseMarkdown(text);
   result.append(DOMPurify.sanitize(html, { RETURN_DOM_FRAGMENT: true,
@@ -389,24 +440,24 @@ function renderMarkdown(text) {
     const code = pre.querySelector('code'); if (!code) continue;
     const lang = language(pre), source = code.textContent;
     const next = plainCode(source, lang);
-    if (lang === 'mermaid') { const d = diagram(source, next); pre.replaceWith(d.view); disposers.push(d.dispose); }
+    if (lang === 'mermaid') { const d = diagram(source, next, { isDark }); pre.replaceWith(d.view); disposers.push(d.dispose); }
     else pre.replaceWith(next);
   }
   return { view: result, dispose: () => disposers.forEach(fn => fn()) };
 }
-function processPlain(el, sources = [el], override = null) {
-  const text = override ?? sources.map(textWithBreaks).join('\n'), key = `md:${text}:${dark()}`;
+function processPlain(el, isDark, sources = [el], override = null) {
+  const text = override ?? sources.map(textWithBreaks).join('\n'), key = `md:${text}:${isDark}`;
   const prev = entries.get(el);
   if (prev?.key === key && prev.view.isConnected && prev.sources.length === sources.length && prev.sources.every((n, i) => n === sources[i])) return;
   if (prev) remove(el);
   if ((override === null && !sources.every(plain)) || !hasMarkdown(text)) return;
-  try { const rendered = renderMarkdown(text); const entry = install(el, rendered.view, key, sources); entry.dispose = rendered.dispose; } catch (e) { console.debug('[GMR] Markdown fallback', e); }
+  try { const rendered = renderMarkdown(text, isDark); const entry = install(el, rendered.view, key, sources); entry.dispose = rendered.dispose; } catch (e) { console.debug('[GMR] Markdown fallback', e); }
 }
-function processRichAlert(quote) {
+function processRichAlert(quote, isDark) {
   // Support Gemini-rendered blockquotes containing inline <code>, <b>, <a>, etc.
   const first = firstTextNode(quote);
   const marker = first ? parseAlertMarker(first.nodeValue ?? '') : null;
-  const key = `alert:${quote.innerHTML}:${dark()}`;
+  const key = `alert:${textWithBreaks(quote)}|${quote.getElementsByTagName('*').length}:${isDark}`;
   const prev = entries.get(quote);
   if (!marker) {
     if (prev) remove(quote);
@@ -446,7 +497,7 @@ function processRichAlert(quote) {
   install(quote, wrapper, key);
   return true;
 }
-function processCode(pre) {
+function processCode(pre, isDark) {
   const code = pre.querySelector('code') ?? pre;
   const text = textWithBreaks(code), lang = language(pre);
   const explicitMermaid = lang === 'mermaid';
@@ -456,7 +507,7 @@ function processCode(pre) {
     if (entries.has(pre)) remove(pre);
     return;
   }
-  const key = `mermaid:${text}:${dark()}`;
+  const key = `mermaid:${text}:${isDark}`;
   if (settledMermaidCache.get(pre) === key) return;
   const prev = entries.get(pre);
   if (prev?.key === key && prev.view.isConnected) return;
@@ -471,14 +522,15 @@ function processCode(pre) {
   }
   const d = diagram(text, null, {
     headerSlot: findHeaderSlot(pre),
+    isDark,
     autoDetect,
     onReady: () => { pre.setAttribute(HIDDEN, ''); },
     onNotMermaid: () => {
       settledMermaidCache.set(pre, key);
       remove(pre);
     },
-    onFail: () => {
-      settledMermaidCache.set(pre, key);
+    onFail: err => {
+      if (err?.stage !== 'timeout') settledMermaidCache.set(pre, key);
       remove(pre);
     },
     onToggle: showingCode => {
@@ -497,7 +549,7 @@ function processTask(li) {
   }
   const first = firstTextNode(li);
   const match = first ? /^\s*\[([ xX])\]\s+/.exec(first.nodeValue ?? '') : null;
-  const key = `task:${li.innerHTML}`;
+  const key = `task:${textWithBreaks(li)}|${li.getElementsByTagName('*').length}`;
   const old = entries.get(li);
   if (old?.key === key && old.view.isConnected) return true;
   if (old) remove(li);
@@ -716,10 +768,10 @@ function processDuplicateLinks(root) {
     }
   }
 }
-function process(root) {
+function process(root, isDark) {
   if (!root.isConnected || isOwn(root)) return;
   root.classList.add('gmr-native');
-  if (plain(root)) { processPlain(root); return; }
+  if (plain(root)) { processPlain(root, isDark); return; }
   if (entries.has(root)) remove(root);
   // Join adjacent raw paragraphs only when they form a table or fenced block.
   const grouped = new Set();
@@ -730,8 +782,8 @@ function process(root) {
     const simple = lines.every(n => n.nodeType === Node.TEXT_NODE || (n.nodeType === Node.ELEMENT_NODE && (n.tagName === 'BR' || (n.tagName === 'P' && plain(n)))));
     const raw = simple ? lines.map(textWithBreaks).join('\n') : '';
     const md = quoteMarkdown(raw);
-    if (md) { processPlain(quote, [quote], md); quote.querySelectorAll('p').forEach(n => grouped.add(n)); }
-    else if (processRichAlert(quote)) { quote.querySelectorAll('p').forEach(n => grouped.add(n)); }
+    if (md) { processPlain(quote, isDark, [quote], md); quote.querySelectorAll('p').forEach(n => grouped.add(n)); }
+    else if (processRichAlert(quote, isDark)) { quote.querySelectorAll('p').forEach(n => grouped.add(n)); }
     else if (entries.has(quote)) remove(quote);
   }
   // Task list items (including Gemini's <li><p>[x] <b>...</b></p></li> structure).
@@ -747,7 +799,7 @@ function process(root) {
       const text = run.map(textWithBreaks).join('\n\n');
       if (run.length && hasFootnotePair(text) && hasMarkdown(text)) {
         for (const n of run.slice(1)) if (entries.has(n)) remove(n);
-        processPlain(run[0], run, text); run.forEach(n => grouped.add(n));
+        processPlain(run[0], isDark, run, text); run.forEach(n => grouped.add(n));
       }
       run = [];
     };
@@ -778,18 +830,22 @@ function process(root) {
     const combined = run.map(textWithBreaks).join('\n');
     if (run.length > 1 && hasMarkdown(combined) && (fence || /^\s*\|?\s*:?-{3,}:?\s*\|/m.test(combined))) {
       for (const n of run.slice(1)) if (entries.has(n)) remove(n);
-      processPlain(first, run); run.forEach(n => grouped.add(n));
+      processPlain(first, isDark, run); run.forEach(n => grouped.add(n));
     }
   }
   for (const el of root.querySelectorAll('p')) {
     if (grouped.has(el) || isOwn(el) || el.closest('pre, code-block, code, table, math, .katex, .math-inline, .math-block, blockquote')) continue;
-    if (plain(el)) processPlain(el); else if (entries.has(el) && !entries.get(el).key.startsWith('gfn:')) remove(el);
+    if (plain(el)) processPlain(el, isDark); else if (entries.has(el) && !entries.get(el).key.startsWith('gfn:')) remove(el);
   }
   processGeminiFootnotes(root);
   processGeminiSearchLinks(root);
   processInlineCodeAutoLinks(root);
   processDuplicateLinks(root);
-  for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre);
+  // Defer Mermaid rendering while Gemini is still streaming this response (aria-busy="true").
+  const isBusy = root.getAttribute('aria-busy') === 'true' || Boolean(root.closest('[aria-busy="true"]'));
+  if (!isBusy) {
+    for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre, isDark);
+  }
 }
 function add(root) { if (root && !isOwn(root)) pending.add(root); }
 function schedule() {
@@ -798,21 +854,49 @@ function schedule() {
     timer = 0;
     for (const [source, entry] of entries) if (!source.isConnected || !source.closest('model-response') || !entry.view.isConnected || entry.sources.some(n => !n.isConnected)) remove(source);
     const roots = [...pending]; pending.clear();
-    for (const root of roots) { try { process(root); } catch (e) { console.debug('[GMR] native fallback', e); } }
+    if (!roots.length) return;
+    const isDark = isDarkTheme();
+    for (const root of roots) { try { process(root, isDark); } catch (e) { console.debug('[GMR] native fallback', e); } }
   }, 200);
 }
 function scan() { document.querySelectorAll(ROOT).forEach(add); schedule(); }
+function onThemeMaybeChanged() {
+  const next = isDarkTheme();
+  if (next === lastTheme) return;
+  lastTheme = next;
+  scan();
+}
 new MutationObserver(records => {
-  let changed = false;
+  let shouldSchedule = false;
   for (const m of records) {
     if (isOwn(m.target)) continue;
-    if (m.type === 'childList' && [...m.addedNodes, ...m.removedNodes].length && [...m.addedNodes, ...m.removedNodes].every(n => isOwn(n))) continue;
+    if (m.type === 'attributes') {
+      if (m.target.nodeType === 1 && m.target.matches(ROOT)) {
+        add(m.target);
+        shouldSchedule = true;
+      }
+      continue;
+    }
+    if (m.type === 'childList') {
+      const added = [...m.addedNodes], removed = [...m.removedNodes];
+      if ((added.length || removed.length) && [...added, ...removed].every(n => isOwn(n))) continue;
+      if (removed.length && entries.size) shouldSchedule = true;
+      for (const n of added) {
+        if (n.nodeType !== 1 || isOwn(n)) continue;
+        if (n.matches(ROOT)) { add(n); shouldSchedule = true; }
+        const nested = n.querySelectorAll(ROOT);
+        if (nested.length) { nested.forEach(add); shouldSchedule = true; }
+      }
+    }
     const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-    add(el?.closest(ROOT));
-    if (m.type === 'childList') for (const n of m.addedNodes) if (n.nodeType === 1 && !isOwn(n)) { if (n.matches(ROOT)) add(n); n.querySelectorAll(ROOT).forEach(add); }
-    changed = true;
+    const root = el?.closest(ROOT);
+    if (root) { add(root); shouldSchedule = true; }
   }
-  if (changed) schedule();
-}).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', scan);
+  if (shouldSchedule) schedule();
+}).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-busy'] });
+
+const themeObserver = new MutationObserver(onThemeMaybeChanged);
+themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+if (document.body) themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-theme'] });
+darkMedia.addEventListener('change', onThemeMaybeChanged);
 scan();

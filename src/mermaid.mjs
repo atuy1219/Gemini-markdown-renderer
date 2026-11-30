@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify';
 import { safeDiagram } from './rules.mjs';
 
 const target = document.getElementById('diagram');
+const cancelled = new Map();
 let seq = 0;
 let lastDark = null;
 let queue = Promise.resolve();
@@ -40,8 +41,17 @@ function detectDiagramType(text) {
   }
 }
 
-function renderOne(text, dark, autoDetect = false) {
+function isCancelled(id, nonce) {
+  return cancelled.get(id) === nonce;
+}
+
+function renderOne(id, nonce, text, dark, autoDetect = false, onStart = () => {}) {
   const run = async () => {
+    if (isCancelled(id, nonce)) {
+      cancelled.delete(id);
+      return { cancelled: true };
+    }
+    onStart();
     if (!safeDiagram(text)) {
       if (autoDetect) return { notMermaid: true };
       throw stageError('safety', 'Diagram blocked by size or safety policy');
@@ -52,6 +62,10 @@ function renderOne(text, dark, autoDetect = false) {
       if (autoDetect) return { notMermaid: true };
       throw stageError('detect', 'Unrecognized Mermaid diagram type');
     }
+    if (isCancelled(id, nonce)) {
+      cancelled.delete(id);
+      return { cancelled: true };
+    }
     const renderId = `gmr-m-${++seq}`;
     let svg;
     try {
@@ -60,6 +74,10 @@ function renderOne(text, dark, autoDetect = false) {
       throw stageError('render', err?.message ?? String(err ?? 'Render failed'), diagramType);
     } finally {
       target.replaceChildren();
+    }
+    if (isCancelled(id, nonce)) {
+      cancelled.delete(id);
+      return { cancelled: true };
     }
     // Sanitize inside the isolated sandbox before sending SVG back.
     const clean = DOMPurify.sanitize(svg, {
@@ -83,15 +101,23 @@ function renderOne(text, dark, autoDetect = false) {
 }
 
 window.addEventListener('message', e => {
-  if (e.source !== parent || e.origin !== 'https://gemini.google.com' || e.data?.type !== 'gmr:render' || typeof e.data.nonce !== 'string') return;
-  const { id, nonce, text, dark, autoDetect } = e.data;
-  const send = (type, data = {}) => parent.postMessage({ type, id, nonce, ...data }, e.origin);
-  renderOne(text, dark, Boolean(autoDetect))
+  if (e.source !== parent || e.origin !== 'https://gemini.google.com' || typeof e.data?.nonce !== 'string') return;
+  const { type, id, nonce, text, dark, autoDetect } = e.data;
+  if (type === 'gmr:cancel') {
+    cancelled.set(id, nonce);
+    return;
+  }
+  if (type !== 'gmr:render') return;
+  const send = (msgType, data = {}) => parent.postMessage({ type: msgType, id, nonce, ...data }, e.origin);
+  renderOne(id, nonce, text, dark, Boolean(autoDetect), () => send('gmr:started'))
     .then(res => {
+      cancelled.delete(id);
+      if (res.cancelled) return;
       if (res.notMermaid) send('gmr:not-mermaid');
       else send('gmr:rendered', { svg: res.svg, diagramType: res.diagramType });
     })
     .catch(err => {
+      cancelled.delete(id);
       target.replaceChildren();
       send('gmr:error', {
         stage: err?.stage ?? 'render',
