@@ -1,6 +1,6 @@
 import { parseMarkdown } from './markdown.mjs';
 import DOMPurify from 'dompurify';
-import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, unwrapGeminiSearchUrl, quoteMarkdown } from './rules.mjs';
+import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
 
 const OWN = 'data-gmr-owned', HIDDEN = 'data-gmr-hidden';
 const ROOT = 'model-response message-content .markdown, model-response message-content.markdown, model-response .presented-response-container .markdown';
@@ -376,6 +376,48 @@ function processPlain(el, sources = [el], override = null) {
   if ((override === null && !sources.every(plain)) || !hasMarkdown(text)) return;
   try { const rendered = renderMarkdown(text); const entry = install(el, rendered.view, key, sources); entry.dispose = rendered.dispose; } catch (e) { console.debug('[GMR] Markdown fallback', e); }
 }
+function processRichAlert(quote) {
+  // Support Gemini-rendered blockquotes containing inline <code>, <b>, <a>, etc.
+  const first = firstTextNode(quote);
+  const marker = first ? parseAlertMarker(first.nodeValue ?? '') : null;
+  const key = `alert:${quote.innerHTML}:${dark()}`;
+  const prev = entries.get(quote);
+  if (!marker) {
+    if (prev) remove(quote);
+    return false;
+  }
+  if (prev?.key === key && prev.view.isConnected) return true;
+  if (prev) remove(quote);
+
+  const clone = quote.cloneNode(true);
+  for (const ownEl of clone.querySelectorAll(`[${OWN}]`)) ownEl.remove();
+  const cloneFirst = firstTextNode(clone);
+  if (cloneFirst) {
+    cloneFirst.nodeValue = (cloneFirst.nodeValue ?? '').slice(marker.length);
+    if (!cloneFirst.nodeValue.trim()) {
+      const parent = cloneFirst.parentElement;
+      const next = cloneFirst.nextSibling;
+      cloneFirst.remove();
+      if (next?.nodeType === Node.ELEMENT_NODE && next.tagName === 'BR') next.remove();
+      if (parent && parent !== clone && parent.tagName === 'P' && !parent.textContent.trim() && !parent.querySelector('img, svg, input, code')) {
+        parent.remove();
+      }
+    }
+  }
+  processGeminiSearchLinks(clone);
+
+  const wrapper = document.createElement('div');
+  wrapper.className = 'gmr-markdown';
+  const alertBox = document.createElement('div');
+  alertBox.className = `markdown-alert markdown-alert-${marker.type}`;
+  const title = document.createElement('p');
+  title.className = 'markdown-alert-title';
+  title.textContent = marker.title;
+  alertBox.append(title, ...clone.childNodes);
+  wrapper.append(alertBox);
+  install(quote, wrapper, key);
+  return true;
+}
 function processCode(pre) {
   const code = pre.querySelector('code') ?? pre;
   const text = textWithBreaks(code), lang = language(pre);
@@ -522,7 +564,7 @@ function process(root) {
   if (entries.has(root)) remove(root);
   // Join adjacent raw paragraphs only when they form a table or fenced block.
   const grouped = new Set();
-  // Preserve native quotes except a plain GitHub alert, already converted to blockquote by Gemini.
+  // Preserve native quotes except GitHub alerts (both plain and inline-formatted blockquotes).
   for (const quote of root.querySelectorAll('blockquote')) {
     if (isOwn(quote) || quote.closest('pre,code-block,table') || quote.parentElement?.closest('blockquote')) continue;
     const lines = [...quote.childNodes].filter(n => n.nodeType !== Node.TEXT_NODE || n.textContent.trim());
@@ -530,6 +572,7 @@ function process(root) {
     const raw = simple ? lines.map(textWithBreaks).join('\n') : '';
     const md = quoteMarkdown(raw);
     if (md) { processPlain(quote, [quote], md); quote.querySelectorAll('p').forEach(n => grouped.add(n)); }
+    else if (processRichAlert(quote)) { quote.querySelectorAll('p').forEach(n => grouped.add(n)); }
     else if (entries.has(quote)) remove(quote);
   }
   // Task list items (including Gemini's <li><p>[x] <b>...</b></p></li> structure).

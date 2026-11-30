@@ -68,6 +68,8 @@ try {
         <pre><code class="language-mermaid">%%{init: {}}%%\ngraph TD\nA --&gt; B</code></pre>
       </code-block>
       <blockquote id="alert"><p>[!WARNING]<br>Backup your files.</p></blockquote>
+      <blockquote id="alert-rich-warning"><p>[!WARNING]<br><code>stdio</code> では <code>print()</code> を避けてください。</p></blockquote>
+      <blockquote id="alert-rich-tip"><p>[!TIP]</p><p><b>設定例:</b> <code>"env": {}</code></p></blockquote>
       <p id="ref">Source[^1].</p><p id="def">[^1]: A note.</p><hr>
       <p id="stream">**before**</p>
     </div></message-content></model-response></body></html>`
@@ -134,8 +136,14 @@ try {
   assert.equal(await page.locator('#kotlin-block .gmr-code').count(), 0);
   assert.equal(await page.locator('#kotlin-block').getByRole('button', { name: 'Copy', exact: true }).isVisible(), true);
 
-  // 7. GitHub Alerts & plain footnotes
+  // 7. GitHub Alerts (both plain and inline-formatted) & plain footnotes
   await page.locator('#alert + .gmr-markdown .markdown-alert-warning').waitFor();
+  assert.equal(await page.locator('#alert-rich-warning + .gmr-markdown .markdown-alert-warning .markdown-alert-title').textContent(), 'Warning');
+  assert.equal(await page.locator('#alert-rich-warning + .gmr-markdown .markdown-alert-warning code').first().textContent(), 'stdio');
+  assert.doesNotMatch(await page.locator('#alert-rich-warning + .gmr-markdown').textContent(), /\[!WARNING\]/);
+  assert.equal(await page.locator('#alert-rich-tip + .gmr-markdown .markdown-alert-tip .markdown-alert-title').textContent(), 'Tip');
+  assert.equal(await page.locator('#alert-rich-tip + .gmr-markdown .markdown-alert-tip b').textContent(), '設定例:');
+  assert.equal(await page.locator('#alert-rich-tip + .gmr-markdown .markdown-alert-tip code').textContent(), '"env": {}');
   const footnote = page.locator('.gmr-markdown a[data-footnote-ref]').first();
   await footnote.waitFor();
   assert.equal(await footnote.evaluate(a => Boolean(document.getElementById(a.hash.slice(1)))), true);

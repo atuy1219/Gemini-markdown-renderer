@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, unwrapGeminiSearchUrl, quoteMarkdown } from '../src/rules.mjs';
+import { hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from '../src/rules.mjs';
 
 test('GFM, inline, and definition list markers', () => {
   for (const s of [
@@ -72,6 +72,9 @@ test('footnote pairing, Gemini search-link footnotes, and native alerts', () => 
   assert.equal(parseGeminiFootnoteLink('^1', 'https://www.google.com/search?q=mailto%3Auser%40example.com'), null);
   assert.equal(quoteMarkdown('[!WARNING]\nBack up files.'), '> [!WARNING]\n> Back up files.');
   assert.equal(quoteMarkdown('Regular quote'), null);
+  assert.deepEqual(parseAlertMarker('[!WARNING]\nstdio'), { type: 'warning', title: 'Warning', length: 11 });
+  assert.deepEqual(parseAlertMarker('[!TIP]'), { type: 'tip', title: 'Tip', length: 6 });
+  assert.equal(parseAlertMarker('Regular quote'), null);
 });
 
 test('Gemini Google Search wrapped URL unwrapping', () => {
