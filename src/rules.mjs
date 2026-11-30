@@ -1,6 +1,7 @@
 export const MAX_CODE = 80_000;
 export const MAX_DIAGRAM = 12_000;
 const aliases = { 'c++': 'cpp', 'c#': 'csharp', 'f#': 'fsharp', 'objective-c': 'objectivec', 'shell script': 'bash', 'plain text': 'plaintext', 'text': 'plaintext', 'node.js': 'javascript', 'html/xml': 'xml', 'mermaid.js': 'mermaid', 'shell': 'bash' };
+const ALERT_TITLES = { note: 'Note', tip: 'Tip', important: 'Important', warning: 'Warning', caution: 'Caution' };
 export function normalizeLanguage(s = '') {
   const lang = s.trim().toLowerCase().replace(/^(?:language-|lang-)/, '');
   return (Object.hasOwn(aliases, lang) ? aliases[lang] : undefined) ?? (/^[a-z0-9_+.#-]{1,40}$/.test(lang) ? lang : '');
@@ -57,6 +58,12 @@ export function unwrapGeminiSearchUrl(href = '') {
   } catch {
     return null;
   }
+}
+export function parseAlertMarker(s = '') {
+  const m = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\n|[ \t]+|$)/i.exec(s);
+  if (!m) return null;
+  const type = m[1].toLowerCase();
+  return { type, title: ALERT_TITLES[type], length: m[0].length };
 }
 export function quoteMarkdown(s) {
   if (!/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s|$)/i.test(s.trim())) return null;
