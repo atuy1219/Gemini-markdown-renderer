@@ -1,6 +1,6 @@
 import { parseMarkdown } from './markdown.mjs';
 import DOMPurify from 'dompurify';
-import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
+import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, cleanInlineCodeAutoLinks, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
 
 const OWN = 'data-gmr-owned', HIDDEN = 'data-gmr-hidden';
 const ROOT = 'model-response message-content .markdown, model-response message-content.markdown, model-response .presented-response-container .markdown';
@@ -405,6 +405,7 @@ function processRichAlert(quote) {
     }
   }
   processGeminiSearchLinks(clone);
+  processInlineCodeAutoLinks(clone);
   processDuplicateLinks(clone);
 
   const wrapper = document.createElement('div');
@@ -556,6 +557,20 @@ function processGeminiSearchLinks(root) {
     if (!direct) continue;
     a.setAttribute('href', direct);
     a.setAttribute('rel', 'noopener noreferrer');
+  }
+}
+function processInlineCodeAutoLinks(root) {
+  // Restore inline <code> corrupted by Gemini's server-side auto-linker (e.g. `[https://chatgpt.com](https://chatgpt.com)`).
+  for (const code of root.querySelectorAll('code')) {
+    if (isOwn(code) || code.closest('pre, code-block')) continue;
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const val = node.nodeValue ?? '';
+      if (!val.includes('](')) continue;
+      const cleaned = cleanInlineCodeAutoLinks(val);
+      if (cleaned !== val) node.nodeValue = cleaned;
+    }
   }
 }
 function prevSiblingNonEmpty(node) {
@@ -729,6 +744,7 @@ function process(root) {
   }
   processGeminiFootnotes(root);
   processGeminiSearchLinks(root);
+  processInlineCodeAutoLinks(root);
   processDuplicateLinks(root);
   for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre);
 }
