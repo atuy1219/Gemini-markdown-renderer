@@ -7,27 +7,60 @@ let seq = 0;
 let lastDark = null;
 let queue = Promise.resolve();
 
-function renderOne(text, dark) {
+function stageError(stage, message, diagramType = null) {
+  const err = new Error(message);
+  err.stage = stage;
+  err.diagramType = diagramType;
+  return err;
+}
+
+function ensureInitialized(dark) {
+  const isDark = Boolean(dark);
+  if (lastDark === isDark) return;
+  lastDark = isDark;
+  document.documentElement.classList.toggle('dark', isDark);
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    htmlLabels: false,
+    theme: isDark ? 'dark' : 'default',
+    maxTextSize: 12000,
+    maxEdges: 250,
+    suppressErrorRendering: true,
+    flowchart: { htmlLabels: false }
+  });
+}
+
+function detectDiagramType(text) {
+  try {
+    const type = mermaid.detectType(text);
+    return type && type !== 'error' ? type : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderOne(text, dark, autoDetect = false) {
   const run = async () => {
-    if (!safeDiagram(text)) throw Error('Unsupported diagram');
-    const isDark = Boolean(dark);
-    if (lastDark !== isDark) {
-      lastDark = isDark;
-      document.documentElement.classList.toggle('dark', isDark);
-      mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: 'strict',
-        htmlLabels: false,
-        theme: isDark ? 'dark' : 'default',
-        maxTextSize: 12000,
-        maxEdges: 250,
-        suppressErrorRendering: true,
-        flowchart: { htmlLabels: false }
-      });
+    if (!safeDiagram(text)) {
+      if (autoDetect) return { notMermaid: true };
+      throw stageError('safety', 'Diagram blocked by size or safety policy');
+    }
+    ensureInitialized(dark);
+    const diagramType = detectDiagramType(text);
+    if (!diagramType) {
+      if (autoDetect) return { notMermaid: true };
+      throw stageError('detect', 'Unrecognized Mermaid diagram type');
     }
     const renderId = `gmr-m-${++seq}`;
-    const { svg } = await mermaid.render(renderId, text, target);
-    target.replaceChildren();
+    let svg;
+    try {
+      ({ svg } = await mermaid.render(renderId, text, target));
+    } catch (err) {
+      throw stageError('render', err?.message ?? String(err ?? 'Render failed'), diagramType);
+    } finally {
+      target.replaceChildren();
+    }
     // Sanitize inside the isolated sandbox before sending SVG back.
     const clean = DOMPurify.sanitize(svg, {
       RETURN_DOM_FRAGMENT: true,
@@ -41,8 +74,8 @@ function renderOne(text, dark) {
       }
     }
     const svgEl = clean.querySelector('svg');
-    if (!svgEl) throw Error('No SVG');
-    return svgEl.outerHTML;
+    if (!svgEl) throw stageError('sanitize', 'Sanitized SVG was empty', diagramType);
+    return { svg: svgEl.outerHTML, diagramType };
   };
   const next = queue.catch(() => {}).then(run);
   queue = next.catch(() => {});
@@ -51,13 +84,20 @@ function renderOne(text, dark) {
 
 window.addEventListener('message', e => {
   if (e.source !== parent || e.origin !== 'https://gemini.google.com' || e.data?.type !== 'gmr:render' || typeof e.data.nonce !== 'string') return;
-  const { id, nonce, text, dark } = e.data;
+  const { id, nonce, text, dark, autoDetect } = e.data;
   const send = (type, data = {}) => parent.postMessage({ type, id, nonce, ...data }, e.origin);
-  renderOne(text, dark)
-    .then(svg => send('gmr:rendered', { svg }))
-    .catch(() => {
+  renderOne(text, dark, Boolean(autoDetect))
+    .then(res => {
+      if (res.notMermaid) send('gmr:not-mermaid');
+      else send('gmr:rendered', { svg: res.svg, diagramType: res.diagramType });
+    })
+    .catch(err => {
       target.replaceChildren();
-      send('gmr:error');
+      send('gmr:error', {
+        stage: err?.stage ?? 'render',
+        diagramType: err?.diagramType ?? null,
+        message: String(err?.message ?? err ?? 'Unknown error').slice(0, 300)
+      });
     });
 });
 

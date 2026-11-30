@@ -1,6 +1,6 @@
 {
   "name": "gemini-markdown-renderer",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "Local DOM Markdown and Mermaid renderer extension for Gemini web.",
   "author": "atuy1219",
   "license": "MIT",
@@ -16,8 +16,9 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check src/content.mjs && node --check src/markdown.mjs && node --check src/mermaid.mjs && node --check src/rules.mjs && node --check build.mjs && node --check tests/parser.mjs && node --check tests/browser.mjs && npm test",
+    "check": "node --check src/content.mjs && node --check src/markdown.mjs && node --check src/mermaid.mjs && node --check src/rules.mjs && node --check build.mjs && node --check tests/parser.mjs && node --check tests/browser.mjs && node --check tests/mermaid-diagrams.mjs && npm test",
     "test:browser": "node tests/browser.mjs",
+    "test:diagrams": "node tests/mermaid-diagrams.mjs",
     "test:parser": "node tests/parser.mjs"
   },
   "dependencies": {

@@ -25,6 +25,7 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
+      - run: npm run test:diagrams
       - name: Package dist zip
         run: |
           mkdir -p release
