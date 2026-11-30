@@ -73,6 +73,12 @@ try {
       <blockquote id="alert-rich-tip"><p>[!TIP]</p><p><b>設定例:</b> <code>"env": {}</code></p></blockquote>
       <p id="ref">Source[^1].</p><p id="def">[^1]: A note.</p><hr>
       <p id="stream">**before**</p>
+    </div></message-content></model-response>
+    <model-response><message-content><div class="markdown" id="busy-root" aria-busy="true">
+      <code-block id="mermaid-busy">
+        <div class="code-block-decoration"><span>コード スニペット</span><div class="buttons"><button>Copy</button></div></div>
+        <pre><code>flowchart LR\nBusyStart --&gt; BusyEnd</code></pre>
+      </code-block>
     </div></message-content></model-response></body></html>`
   }));
 
@@ -202,6 +208,13 @@ try {
   assert.equal(await page.locator('#mermaid-invalid pre').getAttribute('data-gmr-hidden'), null);
   assert.equal(await page.locator('#mermaid-unsafe .gmr-diagram').count(), 0);
   assert.equal(await page.locator('#mermaid-unsafe pre').isVisible(), true);
+
+  // 11. Mermaid rendering is deferred while aria-busy="true" and runs once streaming finishes
+  assert.equal(await page.locator('#mermaid-busy .gmr-diagram').count(), 0);
+  assert.equal(await page.locator('#mermaid-busy pre').isVisible(), true);
+  await page.locator('#busy-root').evaluate(n => n.setAttribute('aria-busy', 'false'));
+  await page.locator('#mermaid-busy .gmr-diagram-body svg', { hasText: 'BusyEnd' }).waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('#mermaid-busy .code-block-decoration > span').textContent(), 'Mermaid');
 
   console.log('Browser smoke test passed');
 } finally {
