@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from '../src/rules.mjs';
+import { hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from '../src/rules.mjs';
 
 test('GFM, inline, and definition list markers', () => {
   for (const s of [
@@ -77,7 +77,7 @@ test('footnote pairing, Gemini search-link footnotes, and native alerts', () => 
   assert.equal(parseAlertMarker('Regular quote'), null);
 });
 
-test('Gemini Google Search wrapped URL unwrapping', () => {
+test('Gemini Google Search wrapped URL unwrapping and duplicate URL checks', () => {
   assert.equal(
     unwrapGeminiSearchUrl('https://www.google.com/search?q=https://github.com/atuy1219/Gemini-markdown-renderer/pull/1'),
     'https://github.com/atuy1219/Gemini-markdown-renderer/pull/1'
@@ -93,4 +93,10 @@ test('Gemini Google Search wrapped URL unwrapping', () => {
     'https://www.google.com/search?q=https://www.google.com/search?q=nested',
     'https://example.com/search?q=https://github.com/atuy1219/Gemini-markdown-renderer'
   ]) assert.equal(unwrapGeminiSearchUrl(s), null, s);
+
+  assert.equal(normalizeHttpUrl('https://chatgpt.com'), 'https://chatgpt.com/');
+  assert.equal(normalizeHttpUrl('http://localhost:3000'), 'http://localhost:3000/');
+  assert.equal(normalizeHttpUrl('javascript:alert(1)'), null);
+  assert.equal(isSameHttpUrl('https://chatgpt.com', 'https://chatgpt.com/'), true);
+  assert.equal(isSameHttpUrl('https://chatgpt.com', 'https://chat.openai.com'), false);
 });

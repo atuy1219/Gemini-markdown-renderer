@@ -44,6 +44,22 @@ export function parseGeminiFootnoteLink(text = '', href = '') {
     return null;
   }
 }
+export function normalizeHttpUrl(s = '') {
+  const trimmed = s.trim();
+  if (!/^https?:\/\/\S+$/i.test(trimmed)) return null;
+  try {
+    const target = new URL(trimmed);
+    if ((target.protocol !== 'https:' && target.protocol !== 'http:') || (!target.hostname.includes('.') && target.hostname !== 'localhost')) return null;
+    return target.href;
+  } catch {
+    return null;
+  }
+}
+export function isSameHttpUrl(a = '', b = '') {
+  const ua = normalizeHttpUrl(a);
+  const ub = normalizeHttpUrl(b);
+  return Boolean(ua && ub && ua === ub);
+}
 export function unwrapGeminiSearchUrl(href = '') {
   if (!href) return null;
   try {
