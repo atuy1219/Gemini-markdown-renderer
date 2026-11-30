@@ -6,10 +6,6 @@ export function normalizeLanguage(s = '') {
   const lang = s.trim().toLowerCase().replace(/^(?:language-|lang-)/, '');
   return (Object.hasOwn(aliases, lang) ? aliases[lang] : undefined) ?? (/^[a-z0-9_+.#-]{1,40}$/.test(lang) ? lang : '');
 }
-export function looksLikeMermaid(s = '') {
-  const first = s.trimStart().split('\n', 1)[0]?.trim() ?? '';
-  return /^(?:(?:flowchart|graph)\s+(?:TB|TD|BT|RL|LR)\b|(?:sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|erDiagram|gantt|journey|gitGraph|mindmap|timeline)\b|pie(?:\s+showData|\s+title\b|\s*$))/.test(first);
-}
 export function hasMarkdown(s) {
   if (typeof s !== 'string' || !s.trim() || s.length > MAX_CODE) return false;
   // Do not reinterpret raw math or incomplete fenced blocks as prose.

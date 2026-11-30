@@ -1,11 +1,12 @@
 import { parseMarkdown } from './markdown.mjs';
 import DOMPurify from 'dompurify';
-import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, cleanInlineCodeAutoLinks, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
+import { MAX_CODE, hasMarkdown, normalizeLanguage, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, cleanInlineCodeAutoLinks, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
 
 const OWN = 'data-gmr-owned', HIDDEN = 'data-gmr-hidden';
 const ROOT = 'model-response message-content .markdown, model-response message-content.markdown, model-response .presented-response-container .markdown';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const entries = new Map();
+const settledMermaidCache = new WeakMap();
 const pending = new Set();
 let timer = 0;
 
@@ -82,11 +83,19 @@ window.addEventListener('message', e => {
   if (!req || e.data?.nonce !== req.nonce) return;
   clearTimeout(req.timeout);
   pendingRenders.delete(req.id);
-  if (e.data.type === 'gmr:rendered' && typeof e.data.svg === 'string') req.resolve(e.data.svg);
-  else req.reject(Error('render'));
+  if (e.data.type === 'gmr:not-mermaid') {
+    req.resolve({ notMermaid: true });
+  } else if (e.data.type === 'gmr:rendered' && typeof e.data.svg === 'string') {
+    req.resolve({ svg: e.data.svg, diagramType: e.data.diagramType ?? null });
+  } else {
+    const err = new Error(typeof e.data?.message === 'string' ? e.data.message : 'Mermaid render failed');
+    err.stage = e.data?.stage ?? 'render';
+    err.diagramType = e.data?.diagramType ?? null;
+    req.reject(err);
+  }
 });
 
-function renderMermaidInSandbox(text, isDark) {
+function renderMermaidInSandbox(text, isDark, { autoDetect = false } = {}) {
   ensureWorker();
   const id = ++renderSeq;
   const nonce = crypto.randomUUID();
@@ -94,10 +103,13 @@ function renderMermaidInSandbox(text, isDark) {
   const promise = new Promise((resolve, reject) => {
     timeout = setTimeout(() => {
       pendingRenders.delete(id);
-      reject(Error('timeout'));
+      const err = new Error('Sandbox render timed out (15s)');
+      err.stage = 'timeout';
+      err.diagramType = null;
+      reject(err);
     }, 15000);
     pendingRenders.set(id, { id, nonce, timeout, resolve, reject });
-    const msg = { type: 'gmr:render', id, nonce, text, dark: isDark };
+    const msg = { type: 'gmr:render', id, nonce, text, dark: isDark, autoDetect };
     if (workerReady && workerFrame?.contentWindow) workerFrame.contentWindow.postMessage(msg, '*');
     else workerQueue.push(msg);
   });
@@ -246,7 +258,7 @@ function plainCode(text, lang) {
   return pre;
 }
 
-function diagram(text, fallback = null, { headerSlot = null, onReady = () => {}, onFail = () => {}, onToggle = () => {} } = {}) {
+function diagram(text, fallback = null, { headerSlot = null, autoDetect = false, onReady = () => {}, onNotMermaid = () => {}, onFail = () => {}, onToggle = () => {} } = {}) {
   if (!safeDiagram(text)) return { view: fallback, dispose: () => {} };
   const view = document.createElement('div'); view.className = 'gmr-diagram';
   if (!fallback) view.classList.add('gmr-diagram-pending');
@@ -273,7 +285,7 @@ function diagram(text, fallback = null, { headerSlot = null, onReady = () => {},
   }
 
   let ready = false, disposed = false, showingCode = false;
-  const job = renderMermaidInSandbox(text, dark());
+  const job = renderMermaidInSandbox(text, dark(), { autoDetect });
 
   toggle.addEventListener('click', e => {
     e.preventDefault();
@@ -286,11 +298,22 @@ function diagram(text, fallback = null, { headerSlot = null, onReady = () => {},
     onToggle(showingCode);
   });
 
-  job.promise.then(svgHtml => {
+  job.promise.then(res => {
     if (disposed) return;
-    const clean = sanitizeSvg(svgHtml);
-    if (!clean) throw Error('Sanitized SVG empty');
+    if (res?.notMermaid) {
+      if (mountedInHeader) toggle.remove();
+      onNotMermaid();
+      return;
+    }
+    const clean = sanitizeSvg(res.svg);
+    if (!clean) {
+      const err = new Error('Sanitized SVG was empty on host');
+      err.stage = 'host-sanitize';
+      err.diagramType = res.diagramType ?? null;
+      throw err;
+    }
     ready = true;
+    if (res.diagramType) view.setAttribute('data-gmr-diagram-type', res.diagramType);
     body.replaceChildren(clean);
     view.classList.remove('gmr-diagram-pending');
     body.hidden = false;
@@ -301,10 +324,13 @@ function diagram(text, fallback = null, { headerSlot = null, onReady = () => {},
       originalLabel = labelEl.textContent;
       labelEl.textContent = 'Mermaid';
     }
-    onReady();
+    onReady(res.diagramType ?? null);
   }).catch(err => {
     if (disposed || ready) return;
-    console.debug('[GMR] Mermaid fallback:', err?.message ?? 'error');
+    const stage = err?.stage ?? 'render';
+    const dtype = err?.diagramType ?? 'unknown';
+    const detail = err?.message ?? 'error';
+    console.warn(`[GMR] Mermaid render failed (type=${dtype}, stage=${stage}): ${detail}`);
     if (mountedInHeader) toggle.remove();
     if (labelEl && originalLabel !== null) labelEl.textContent = originalLabel;
     onFail();
@@ -423,21 +449,38 @@ function processRichAlert(quote) {
 function processCode(pre) {
   const code = pre.querySelector('code') ?? pre;
   const text = textWithBreaks(code), lang = language(pre);
-  const isMermaid = lang === 'mermaid' || ((!lang || lang === 'plaintext') && looksLikeMermaid(text));
-  // Leave native code blocks (and their syntax highlighting / copy UI) untouched except Mermaid.
-  if (!isMermaid) {
+  const explicitMermaid = lang === 'mermaid';
+  const autoDetect = !explicitMermaid && (!lang || lang === 'plaintext');
+  // Leave code blocks with an explicit non-Mermaid language (e.g. python, kotlin) untouched.
+  if (!explicitMermaid && !autoDetect) {
     if (entries.has(pre)) remove(pre);
     return;
   }
   const key = `mermaid:${text}:${dark()}`;
+  if (settledMermaidCache.get(pre) === key) return;
   const prev = entries.get(pre);
   if (prev?.key === key && prev.view.isConnected) return;
   if (prev) remove(pre);
-  if (!text.trim() || text.length > MAX_CODE || !safeDiagram(text)) return;
+  if (!text.trim() || text.length > MAX_CODE) return;
+  if (!safeDiagram(text)) {
+    settledMermaidCache.set(pre, key);
+    if (explicitMermaid) {
+      console.warn('[GMR] Mermaid skipped (stage=safety): diagram exceeds size limit or contains disallowed directives/URLs');
+    }
+    return;
+  }
   const d = diagram(text, null, {
     headerSlot: findHeaderSlot(pre),
+    autoDetect,
     onReady: () => { pre.setAttribute(HIDDEN, ''); },
-    onFail: () => { remove(pre); },
+    onNotMermaid: () => {
+      settledMermaidCache.set(pre, key);
+      remove(pre);
+    },
+    onFail: () => {
+      settledMermaidCache.set(pre, key);
+      remove(pre);
+    },
     onToggle: showingCode => {
       if (showingCode) pre.removeAttribute(HIDDEN);
       else pre.setAttribute(HIDDEN, '');

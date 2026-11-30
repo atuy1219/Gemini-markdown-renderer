@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Gemini Markdown Renderer",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "Local GFM, alerts, footnotes, definition lists, inline marks and Mermaid rendering for Gemini responses without replacing native highlighting or math.",
   "minimum_chrome_version": "120",
   "content_scripts": [

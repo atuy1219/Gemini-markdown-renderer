@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, cleanInlineCodeAutoLinks, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from '../src/rules.mjs';
+import { hasMarkdown, normalizeLanguage, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, cleanInlineCodeAutoLinks, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from '../src/rules.mjs';
 
 test('GFM, inline, and definition list markers', () => {
   for (const s of [
@@ -34,7 +34,7 @@ test('plain text, native math, and streaming fences stay native', () => {
   ]) assert.equal(hasMarkdown(s), false, s);
 });
 
-test('languages and Mermaid header detection', () => {
+test('language normalization', () => {
   for (const [a, b] of [
     ['language-python', 'python'],
     ['C++', 'cpp'],
@@ -43,9 +43,6 @@ test('languages and Mermaid header detection', () => {
     ['plain text', 'plaintext'],
     ['bad language!', '']
   ]) assert.equal(normalizeLanguage(a), b);
-  assert.equal(looksLikeMermaid('flowchart TD\nA --> B'), true);
-  assert.equal(looksLikeMermaid('sequenceDiagram\nA->>B: hi'), true);
-  assert.equal(looksLikeMermaid('fn main() { println!("Hello"); }'), false);
 });
 
 test('Mermaid safety and size', () => {
