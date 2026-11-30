@@ -26,6 +26,10 @@ try {
       <p id="inline-ext">++挿入文字++ と 2^10^ と H~2~O</p>
       <p id="deflist">用語\n: 定義の本文</p>
       <p id="gemini-fn">本文<response-element class="no-md"><link-block><a href="https://www.google.com/search?q=%E8%84%9A%E6%B3%A8%E3%81%AE%E6%9C%AC%E6%96%87">^1</a></link-block></response-element></p>
+      <p id="search-links">
+        <a id="wrapped-link" href="https://www.google.com/search?q=https://github.com/atuy1219/Gemini-markdown-renderer/releases/tag/v1.0.0">Releases v1.0.0</a>
+        <a id="normal-search" href="https://www.google.com/search?q=mermaid+syntax">Mermaid 検索</a>
+      </p>
       <p id="native"><strong>Native</strong><span class="katex">x²</span></p>
       <p id="math-inline">Formula: $x^2$.</p>
       <p id="math-block">$$<br>\\frac{1}{2}<br>$$</p>
@@ -89,6 +93,17 @@ try {
   assert.equal(await page.locator('#gemini-fn .gmr-fn-ref a').getAttribute('title'), '脚注の本文');
   assert.match(await page.locator('#gemini-fn + .gmr-recovered-footnotes li').textContent(), /脚注の本文/);
   assert.equal(await page.locator('#gemini-fn response-element').isVisible(), false);
+
+  // 2b. Unwrapped Google Search redirect link vs normal Google Search link
+  assert.equal(
+    await page.locator('#wrapped-link').getAttribute('href'),
+    'https://github.com/atuy1219/Gemini-markdown-renderer/releases/tag/v1.0.0'
+  );
+  assert.equal(await page.locator('#wrapped-link').getAttribute('rel'), 'noopener noreferrer');
+  assert.equal(
+    await page.locator('#normal-search').getAttribute('href'),
+    'https://www.google.com/search?q=mermaid+syntax'
+  );
 
   // 3. Task lists including Gemini's <li><p>[x] <b>...</b></p></li> DOM
   assert.equal(await page.locator('.gmr-task input:checked').count(), 2);

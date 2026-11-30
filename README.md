@@ -6,6 +6,7 @@ Gemini 公式 Web (`https://gemini.google.com/*`) で標準描画されない Ma
 
 - **Mermaid 図描画**: サンドボックス iframe で安全に描画し、コードブロックヘッダーから図と元コードを切り替え可能
 - **Markdown 拡張**: GFM（表・タスクリスト等）、GitHub Alerts、脚注、定義リスト（`<dl>`）、`++挿入++` / `^上付き^` / `~下付き~`
+- **検索ラップリンク復元**: Gemini が `google.com/search?q=https://...` に変換したリンクを直リンクへ復元
 - **純正描画の維持**: 基本 Markdown、シンタックスハイライト、KaTeX 数式、`==ハイライト==` は Gemini 標準のまま保持
 - **ローカル完結**: 外部 CDN・通信フック・非公開 API は不使用（DOMPurify + CSP で保護）
 

@@ -43,6 +43,21 @@ export function parseGeminiFootnoteLink(text = '', href = '') {
     return null;
   }
 }
+export function unwrapGeminiSearchUrl(href = '') {
+  if (!href) return null;
+  try {
+    const url = new URL(href);
+    if ((url.hostname !== 'www.google.com' && url.hostname !== 'google.com') || url.pathname !== '/search') return null;
+    const q = (url.searchParams.get('q') ?? '').trim();
+    if (!/^https?:\/\/\S+$/i.test(q)) return null;
+    const target = new URL(q);
+    if ((target.protocol !== 'https:' && target.protocol !== 'http:') || !target.hostname.includes('.')) return null;
+    if ((target.hostname === 'www.google.com' || target.hostname === 'google.com') && target.pathname === '/search') return null;
+    return target.href;
+  } catch {
+    return null;
+  }
+}
 export function quoteMarkdown(s) {
   if (!/^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\s|$)/i.test(s.trim())) return null;
   return s.trim().split('\n').map(line => `> ${line}`).join('\n');
