@@ -52,5 +52,6 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           mv release/gemini-markdown-renderer-dist.zip "release/gemini-markdown-renderer-${TAG#v}-dist.zip"
           gh release create "$TAG" "release/gemini-markdown-renderer-${TAG#v}-dist.zip" \
+            --repo "${{ github.repository }}" \
             --title "$TAG" \
             --generate-notes
