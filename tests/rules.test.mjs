@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from '../src/rules.mjs';
+import { hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, cleanInlineCodeAutoLinks, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from '../src/rules.mjs';
 
 test('GFM, inline, and definition list markers', () => {
   for (const s of [
@@ -99,4 +99,10 @@ test('Gemini Google Search wrapped URL unwrapping and duplicate URL checks', () 
   assert.equal(normalizeHttpUrl('javascript:alert(1)'), null);
   assert.equal(isSameHttpUrl('https://chatgpt.com', 'https://chatgpt.com/'), true);
   assert.equal(isSameHttpUrl('https://chatgpt.com', 'https://chat.openai.com'), false);
+
+  assert.equal(cleanInlineCodeAutoLinks('[https://chatgpt.com](https://chatgpt.com)'), 'https://chatgpt.com');
+  assert.equal(cleanInlineCodeAutoLinks('[http://127.0.0.1](http://127.0.0.1):<port>/callback'), 'http://127.0.0.1:<port>/callback');
+  assert.equal(cleanInlineCodeAutoLinks('[support.google.com/gemini/answer/17209137](https://support.google.com/gemini/answer/17209137)'), 'support.google.com/gemini/answer/17209137');
+  assert.equal(cleanInlineCodeAutoLinks('https://<app-id>[.googleusercontent.com/oauth-redirect](https://.googleusercontent.com/oauth-redirect)'), 'https://<app-id>.googleusercontent.com/oauth-redirect');
+  assert.equal(cleanInlineCodeAutoLinks('[Google](https://google.com)'), '[Google](https://google.com)');
 });

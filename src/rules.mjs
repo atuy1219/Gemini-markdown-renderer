@@ -60,6 +60,13 @@ export function isSameHttpUrl(a = '', b = '') {
   const ub = normalizeHttpUrl(b);
   return Boolean(ua && ub && ua === ub);
 }
+export function cleanInlineCodeAutoLinks(s = '') {
+  return s.replace(/\[([^\s\]\n]+)\]\((https?:\/\/[^\s)\n]+)\)/g, (full, label, href) => {
+    if (isSameHttpUrl(label, href)) return label;
+    if (href === `https://${label}` || href === `http://${label}` || href === `https://${label}/` || href === `http://${label}/`) return label;
+    return full;
+  });
+}
 export function unwrapGeminiSearchUrl(href = '') {
   if (!href) return null;
   try {

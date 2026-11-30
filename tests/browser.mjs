@@ -30,7 +30,7 @@ try {
         <a id="wrapped-link" href="https://www.google.com/search?q=https://github.com/atuy1219/Gemini-markdown-renderer/releases/tag/v1.0.0">Releases v1.0.0</a>
         <a id="normal-search" href="https://www.google.com/search?q=mermaid+syntax">Mermaid 検索</a>
       </p>
-      <p id="dup-links">現在 [<response-element class="no-md"><!----><link-block><a href="https://chatgpt.com">https://chatgpt.com</a></link-block></response-element>](<response-element class="no-md"><link-block><a href="https://chatgpt.com">https://chatgpt.com</a></link-block></response-element>)、[<a href="https://chat.openai.com">https://chat.openai.com</a>](<a href="https://chat.openai.com">https://chat.openai.com</a>)、および <code>[https://example.com](https://example.com)</code> と [https://example.org](https://example.org) と [https://a.example.com](https://b.example.com) の確認。</p>
+      <p id="dup-links">現在 [<response-element class="no-md"><!----><link-block><a href="https://chatgpt.com">https://chatgpt.com</a></link-block></response-element>](<response-element class="no-md"><link-block><a href="https://chatgpt.com">https://chatgpt.com</a></link-block></response-element>)、[<a href="https://chat.openai.com">https://chat.openai.com</a>](<a href="https://chat.openai.com">https://chat.openai.com</a>)、および <code>[https://chatgpt.com](https://chatgpt.com)</code> と <code>[support.google.com/gemini/answer/17209137](https://support.google.com/gemini/answer/17209137)</code> と <code>[Google](https://google.com)</code> と [https://example.org](https://example.org) と [https://a.example.com](https://b.example.com) の確認。</p>
       <p id="native"><strong>Native</strong><span class="katex">x²</span></p>
       <p id="math-inline">Formula: $x^2$.</p>
       <p id="math-block">$$<br>\\frac{1}{2}<br>$$</p>
@@ -108,13 +108,16 @@ try {
     'https://www.google.com/search?q=mermaid+syntax'
   );
 
-  // 2c. Duplicate [URL](URL) pairs collapsed into single links, while <code> and mismatched pairs stay intact
+  // 2c. Duplicate [URL](URL) links & inline <code> auto-links cleaned, while non-matching markdown syntax stays intact
   assert.equal(
     await page.locator('#dup-links').textContent(),
-    '現在 https://chatgpt.com、https://chat.openai.com、および [https://example.com](https://example.com) と https://example.org と [https://a.example.com](https://b.example.com) の確認。'
+    '現在 https://chatgpt.com、https://chat.openai.com、および https://chatgpt.com と support.google.com/gemini/answer/17209137 と [Google](https://google.com) と https://example.org と [https://a.example.com](https://b.example.com) の確認。'
   );
   assert.equal(await page.locator('#dup-links a').count(), 3);
-  assert.equal(await page.locator('#dup-links code').textContent(), '[https://example.com](https://example.com)');
+  assert.deepEqual(
+    await page.locator('#dup-links code').allTextContents(),
+    ['https://chatgpt.com', 'support.google.com/gemini/answer/17209137', '[Google](https://google.com)']
+  );
 
   // 3. Task lists including Gemini's <li><p>[x] <b>...</b></p></li> DOM
   assert.equal(await page.locator('.gmr-task input:checked').count(), 2);
