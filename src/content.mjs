@@ -1,6 +1,6 @@
 import { parseMarkdown } from './markdown.mjs';
 import DOMPurify from 'dompurify';
-import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, quoteMarkdown } from './rules.mjs';
+import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, unwrapGeminiSearchUrl, quoteMarkdown } from './rules.mjs';
 
 const OWN = 'data-gmr-owned', HIDDEN = 'data-gmr-hidden';
 const ROOT = 'model-response message-content .markdown, model-response message-content.markdown, model-response .presented-response-container .markdown';
@@ -349,7 +349,9 @@ function renderMarkdown(text) {
     if (mapped.length) n.setAttribute('aria-describedby', mapped.join(' ')); else n.removeAttribute('aria-describedby');
   }
   for (const a of result.querySelectorAll('a')) {
-    const href = a.getAttribute('href') ?? '';
+    const rawHref = a.getAttribute('href') ?? '';
+    const href = unwrapGeminiSearchUrl(rawHref) ?? rawHref;
+    if (href !== rawHref) a.setAttribute('href', href);
     if (href.startsWith('#') && ids.has(href.slice(1))) {
       const id = ids.get(href.slice(1)); a.setAttribute('href', `#${id}`);
       a.addEventListener('click', e => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ block: 'nearest' }); });
@@ -503,6 +505,16 @@ function processGeminiFootnotes(root) {
     };
   }
 }
+function processGeminiSearchLinks(root) {
+  // Unwrap Gemini's Google Search redirect links when q is a single direct http(s) URL.
+  for (const a of root.querySelectorAll('a[href^="https://www.google.com/search?"], a[href^="https://google.com/search?"]')) {
+    if (isOwn(a) || a.closest('pre, code-block, code')) continue;
+    const direct = unwrapGeminiSearchUrl(a.getAttribute('href') ?? '');
+    if (!direct) continue;
+    a.setAttribute('href', direct);
+    a.setAttribute('rel', 'noopener noreferrer');
+  }
+}
 function process(root) {
   if (!root.isConnected || isOwn(root)) return;
   root.classList.add('gmr-native');
@@ -572,6 +584,7 @@ function process(root) {
     if (plain(el)) processPlain(el); else if (entries.has(el) && !entries.get(el).key.startsWith('gfn:')) remove(el);
   }
   processGeminiFootnotes(root);
+  processGeminiSearchLinks(root);
   for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre);
 }
 function add(root) { if (root && !isOwn(root)) pending.add(root); }
