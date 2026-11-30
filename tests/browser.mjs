@@ -21,7 +21,9 @@ try {
       .code-block-decoration { display: flex; justify-content: space-between; align-items: center; }
       .buttons { display: flex; align-items: center; gap: 4px; }
       .download-wrap { display: flex; flex-direction: column; }
-    </style></head><body><model-response><message-content><div class="markdown">
+    </style></head><body class="light-theme">
+    <aside id="outside-sidebar">Sidebar</aside>
+    <model-response><message-content><div class="markdown">
       <p id="raw">~~removed~~<br>- [x] done<br>- [ ] pending<br><br>| Left | Center | Right |<br>| :--- | :---: | ---: |<br>| 1 | 2 | 3 |</p>
       <p id="inline-ext">++挿入文字++ と 2^10^ と H~2~O</p>
       <p id="deflist">用語\n: 定義の本文</p>
@@ -125,11 +127,20 @@ try {
     ['https://chatgpt.com', 'support.google.com/gemini/answer/17209137', '[Google](https://google.com)']
   );
 
-  // 3. Task lists including Gemini's <li><p>[x] <b>...</b></p></li> DOM
+  // 3. Task lists including Gemini's <li><p>[x] <b>...</b></p></li> DOM + decoration tag change detection
   assert.equal(await page.locator('.gmr-task input:checked').count(), 2);
   assert.equal(await page.locator('.gmr-task input:not(:checked)').count(), 1);
   assert.equal(await page.locator('#task-wrapped-done + .gmr-task b').textContent(), '完了');
   assert.equal(await page.locator('#task-wrapped-todo + .gmr-task').textContent(), '未完了');
+  // Replace <b> with <em> keeping identical textContent: generation-based cache must detect and re-render.
+  await page.locator('#task-wrapped-done p').evaluate(p => {
+    const b = p.querySelector('b');
+    const em = document.createElement('em');
+    em.textContent = b.textContent;
+    b.replaceWith(em);
+  });
+  await page.locator('#task-wrapped-done + .gmr-task em').waitFor();
+  assert.equal(await page.locator('#task-wrapped-done + .gmr-task em').textContent(), '完了');
 
   // 4. Native math, plain text, and unclosed fences remain untouched
   assert.equal(await page.locator('#native .katex').isVisible(), true);
@@ -196,7 +207,8 @@ try {
   assert.equal(await page.locator('#mermaid-block .gmr-diagram-body svg').isVisible(), true);
   assert.equal(await headerToggle.getAttribute('aria-label'), 'コードを表示');
 
-  // Update Mermaid diagram source and verify fast re-render without duplicate header icons
+  // Rapid updates verify cancellation of superseded renders and single header icon
+  await page.locator('#mermaid-block pre code').evaluate(n => { n.textContent = 'flowchart LR\nIntermediateA --> IntermediateB'; });
   await page.locator('#mermaid-block pre code').evaluate(n => { n.textContent = 'flowchart LR\nUpdatedStart --> UpdatedEnd'; });
   await page.locator('#mermaid-block .gmr-diagram-body svg', { hasText: 'UpdatedEnd' }).waitFor({ timeout: 20000 });
   assert.equal(await page.locator('#mermaid-block .gmr-icon-btn').count(), 1);
@@ -209,12 +221,24 @@ try {
   assert.equal(await page.locator('#mermaid-unsafe .gmr-diagram').count(), 0);
   assert.equal(await page.locator('#mermaid-unsafe pre').isVisible(), true);
 
-  // 11. Mermaid rendering is deferred while aria-busy="true" and runs once streaming finishes
+  // 11. Mutations outside response root do not interfere, and aria-busy="true" defers until cleared
+  await page.locator('#outside-sidebar').evaluate(n => { n.textContent = 'Sidebar updated'; });
   assert.equal(await page.locator('#mermaid-busy .gmr-diagram').count(), 0);
   assert.equal(await page.locator('#mermaid-busy pre').isVisible(), true);
   await page.locator('#busy-root').evaluate(n => n.setAttribute('aria-busy', 'false'));
   await page.locator('#mermaid-busy .gmr-diagram-body svg', { hasText: 'BusyEnd' }).waitFor({ timeout: 20000 });
   assert.equal(await page.locator('#mermaid-busy .code-block-decoration > span').textContent(), 'Mermaid');
+
+  // 12. Theme class toggle on document.body triggers re-render cleanly
+  const beforeSvgId = await page.locator('#mermaid-busy .gmr-diagram-body > svg').getAttribute('id');
+  await page.evaluate(() => {
+    document.body.classList.remove('light-theme');
+    document.body.classList.add('dark-theme');
+  });
+  await page.waitForFunction(prev => {
+    const cur = document.querySelector('#mermaid-busy .gmr-diagram-body > svg')?.getAttribute('id');
+    return Boolean(cur && cur !== prev);
+  }, beforeSvgId, { timeout: 20000 });
 
   console.log('Browser smoke test passed');
 } finally {
