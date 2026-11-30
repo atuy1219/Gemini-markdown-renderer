@@ -1,0 +1,56 @@
+name: Build extension
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm run test:parser
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - name: Package dist zip
+        run: |
+          mkdir -p release
+          (cd dist && zip -r "../release/gemini-markdown-renderer-dist.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gemini-markdown-renderer-dist
+          path: release/gemini-markdown-renderer-dist.zip
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gemini-markdown-renderer-dist
+          path: release
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mv release/gemini-markdown-renderer-dist.zip "release/gemini-markdown-renderer-${TAG#v}-dist.zip"
+          gh release create "$TAG" "release/gemini-markdown-renderer-${TAG#v}-dist.zip" \
+            --title "$TAG" \
+            --generate-notes

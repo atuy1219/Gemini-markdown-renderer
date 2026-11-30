@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import { parseMarkdown } from '../src/markdown.mjs';
+
+assert.match(parseMarkdown('> [!WARNING]\n> Backup your files.'), /markdown-alert-warning/);
+assert.match(parseMarkdown('Source[^1].\n\n[^1]: A note.'), /footnote/i);
+assert.match(parseMarkdown('| Left | Center | Right |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |'), /align="center"[\s\S]*align="right"/);
+assert.match(parseMarkdown('- [x] done\n\n~~removed~~'), /type="checkbox"/);
+assert.match(parseMarkdown('~~removed~~'), /<del>removed<\/del>/);
+assert.match(parseMarkdown('++挿入文字++'), /<ins\b[^>]*>挿入文字<\/ins>/);
+assert.match(parseMarkdown('2^10^'), /2<sup\b[^>]*>10<\/sup>/);
+assert.match(parseMarkdown('H~2~O'), /H<sub\b[^>]*>2<\/sub>O/);
+assert.match(parseMarkdown('用語\n: 定義の本文'), /<dl><dt>用語<\/dt><dd>定義の本文<\/dd><\/dl>/);
+assert.doesNotMatch(parseMarkdown('==ハイライト=='), /<mark\b/);
+assert.doesNotMatch(parseMarkdown('C++ and a == b'), /<(?:ins|mark)\b/);
+assert.doesNotMatch(parseMarkdown('<img src=x onerror=alert(1)>'), /<img\b/);
+assert.doesNotMatch(parseMarkdown('Formula: $x^2$.'), /<math\b/);
+const codeHtml = parseMarkdown('```rust\nfn main() {}\n```');
+assert.match(codeHtml, /language-rust/);
+assert.doesNotMatch(codeHtml, /\bhljs\b/);
+console.log('Parser integration tests passed');

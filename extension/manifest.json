@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Gemini Markdown Renderer",
+  "version": "1.0.0",
+  "description": "Local GFM, alerts, footnotes, definition lists, inline marks and Mermaid rendering for Gemini responses without replacing native highlighting or math.",
+  "minimum_chrome_version": "120",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "mermaid.html",
+        "mermaid.js",
+        "mermaid.css"
+      ],
+      "matches": [
+        "https://gemini.google.com/*"
+      ]
+    }
+  ],
+  "sandbox": {
+    "pages": [
+      "mermaid.html"
+    ]
+  },
+  "content_security_policy": {
+    "sandbox": "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+  }
+}

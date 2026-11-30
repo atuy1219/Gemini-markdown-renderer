@@ -1,0 +1,175 @@
+// Runs the real bundled extension against a synthetic Gemini DOM, no Google account required.
+import { chromium } from 'playwright';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
+import assert from 'node:assert/strict';
+
+const profile = await mkdtemp(join(tmpdir(), 'gmr-test-'));
+const ext = resolve('dist');
+let context;
+try {
+  const launchOptions = {
+    headless: true,
+    args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
+    ...(process.env.GMR_CHROMIUM_PATH ? { executablePath: process.env.GMR_CHROMIUM_PATH } : { channel: 'chromium' })
+  };
+  context = await chromium.launchPersistentContext(profile, launchOptions);
+  await context.route('https://gemini.google.com/app/gmr-test', route => route.fulfill({
+    contentType: 'text/html; charset=utf-8',
+    body: `<!doctype html><html><head><style>
+      .code-block-decoration { display: flex; justify-content: space-between; align-items: center; }
+      .buttons { display: flex; align-items: center; gap: 4px; }
+      .download-wrap { display: flex; flex-direction: column; }
+    </style></head><body><model-response><message-content><div class="markdown">
+      <p id="raw">~~removed~~<br>- [x] done<br>- [ ] pending<br><br>| Left | Center | Right |<br>| :--- | :---: | ---: |<br>| 1 | 2 | 3 |</p>
+      <p id="inline-ext">++挿入文字++ と 2^10^ と H~2~O</p>
+      <p id="deflist">用語\n: 定義の本文</p>
+      <p id="gemini-fn">本文<response-element class="no-md"><link-block><a href="https://www.google.com/search?q=%E8%84%9A%E6%B3%A8%E3%81%AE%E6%9C%AC%E6%96%87">^1</a></link-block></response-element></p>
+      <p id="native"><strong>Native</strong><span class="katex">x²</span></p>
+      <p id="math-inline">Formula: $x^2$.</p>
+      <p id="math-block">$$<br>\\frac{1}{2}<br>$$</p>
+      <p id="plain">普通の文章です。</p>
+      <p id="streaming-fence">\`\`\`mermaid<br>flowchart TD<br>A --&gt;</p>
+      <p id="xss">**safe** &lt;img src=x onerror=alert(1)&gt; &lt;script&gt;window.__xss=1&lt;/script&gt;</p>
+      <ul>
+        <li id="task">[x] native task</li>
+        <li id="task-wrapped-done"><p>[x] <b>完了</b>タスク</p></li>
+        <li id="task-wrapped-todo"><p>[ ] 未完了</p></li>
+      </ul>
+      <code-block id="kotlin-block">
+        <div class="code-block-decoration"><span>Kotlin</span><div class="buttons"><button>Copy</button></div></div>
+        <pre><code class="language-kotlin"><span class="native-kw">fun</span> main() { println("Hello") }</code></pre>
+      </code-block>
+      <code-block id="mermaid-block">
+        <div class="code-block-decoration">
+          <span>コード スニペット</span>
+          <div class="buttons">
+            <div class="download-wrap" id="dl-wrap" onclick="window.__dlClicks = (window.__dlClicks || 0) + 1"><button>Download</button></div>
+            <div class="copy-wrap"><button>Copy Mermaid</button></div>
+          </div>
+        </div>
+        <pre><code>flowchart TD\nA[Input] --&gt; B[Output]</code></pre>
+      </code-block>
+      <code-block id="mermaid-nolabel">
+        <div class="code-block-decoration"><button>Copy</button></div>
+        <pre><code>sequenceDiagram\nAlice-&gt;&gt;Bob: Hello</code></pre>
+      </code-block>
+      <code-block id="mermaid-invalid">
+        <div class="code-block-decoration"><span>mermaid</span><div class="buttons"><button>Copy</button></div></div>
+        <pre><code class="language-mermaid">flowchart TD\nA --&gt; --&gt; --&gt;</code></pre>
+      </code-block>
+      <code-block id="mermaid-unsafe">
+        <div class="code-block-decoration"><span>mermaid</span></div>
+        <pre><code class="language-mermaid">%%{init: {}}%%\ngraph TD\nA --&gt; B</code></pre>
+      </code-block>
+      <blockquote id="alert"><p>[!WARNING]<br>Backup your files.</p></blockquote>
+      <p id="ref">Source[^1].</p><p id="def">[^1]: A note.</p><hr>
+      <p id="stream">**before**</p>
+    </div></message-content></model-response></body></html>`
+  }));
+
+  const page = await context.newPage();
+  await page.goto('https://gemini.google.com/app/gmr-test');
+
+  // 1. GFM raw markdown replacement + table alignment + inline extensions + definition list
+  await page.locator('.gmr-markdown table').waitFor();
+  assert.equal(await page.locator('.gmr-markdown del').textContent(), 'removed');
+  assert.equal(await page.locator('.gmr-markdown th[align="center"]').textContent(), 'Center');
+  assert.equal(await page.locator('.gmr-markdown th[align="right"]').textContent(), 'Right');
+  assert.equal(await page.locator('.gmr-markdown input:checked').count(), 1);
+  assert.equal(await page.locator('#inline-ext + .gmr-markdown ins').textContent(), '挿入文字');
+  assert.equal(await page.locator('#inline-ext + .gmr-markdown sup').textContent(), '10');
+  assert.equal(await page.locator('#inline-ext + .gmr-markdown sub').textContent(), '2');
+  assert.equal(await page.locator('#deflist + .gmr-markdown dl dt').textContent(), '用語');
+  assert.equal(await page.locator('#deflist + .gmr-markdown dl dd').textContent(), '定義の本文');
+
+  // 2. Recovered Gemini footnote (Google Search link -> superscript ref + footnotes section)
+  assert.equal(await page.locator('#gemini-fn .gmr-fn-ref a').textContent(), '1');
+  assert.equal(await page.locator('#gemini-fn .gmr-fn-ref a').getAttribute('title'), '脚注の本文');
+  assert.match(await page.locator('#gemini-fn + .gmr-recovered-footnotes li').textContent(), /脚注の本文/);
+  assert.equal(await page.locator('#gemini-fn response-element').isVisible(), false);
+
+  // 3. Task lists including Gemini's <li><p>[x] <b>...</b></p></li> DOM
+  assert.equal(await page.locator('.gmr-task input:checked').count(), 2);
+  assert.equal(await page.locator('.gmr-task input:not(:checked)').count(), 1);
+  assert.equal(await page.locator('#task-wrapped-done + .gmr-task b').textContent(), '完了');
+  assert.equal(await page.locator('#task-wrapped-todo + .gmr-task').textContent(), '未完了');
+
+  // 4. Native math, plain text, and unclosed fences remain untouched
+  assert.equal(await page.locator('#native .katex').isVisible(), true);
+  assert.equal(await page.locator('#math-inline').isVisible(), true);
+  assert.equal(await page.locator('#math-inline + .gmr-markdown').count(), 0);
+  assert.equal(await page.locator('#math-block').isVisible(), true);
+  assert.equal(await page.locator('#math-block + .gmr-markdown').count(), 0);
+  assert.equal(await page.locator('#plain').isVisible(), true);
+  assert.equal(await page.locator('#plain + .gmr-markdown').count(), 0);
+  assert.equal(await page.locator('#streaming-fence').isVisible(), true);
+  assert.equal(await page.locator('#streaming-fence + .gmr-markdown').count(), 0);
+
+  // 5. HTML sanitization
+  await page.locator('#xss + .gmr-markdown strong').waitFor();
+  assert.equal(await page.locator('#xss + .gmr-markdown img, #xss + .gmr-markdown script').count(), 0);
+  assert.equal(await page.evaluate(() => window.__xss), undefined);
+
+  // 6. Native regular code block is NOT replaced or re-highlighted
+  assert.equal(await page.locator('#kotlin-block pre').isVisible(), true);
+  assert.equal(await page.locator('#kotlin-block pre').getAttribute('data-gmr-hidden'), null);
+  assert.equal(await page.locator('#kotlin-block .native-kw').isVisible(), true);
+  assert.equal(await page.locator('#kotlin-block .gmr-code').count(), 0);
+  assert.equal(await page.locator('#kotlin-block').getByRole('button', { name: 'Copy', exact: true }).isVisible(), true);
+
+  // 7. GitHub Alerts & plain footnotes
+  await page.locator('#alert + .gmr-markdown .markdown-alert-warning').waitFor();
+  const footnote = page.locator('.gmr-markdown a[data-footnote-ref]').first();
+  await footnote.waitFor();
+  assert.equal(await footnote.evaluate(a => Boolean(document.getElementById(a.hash.slice(1)))), true);
+
+  // 8. Streaming markdown update
+  await page.locator('#stream + .gmr-markdown strong').waitFor();
+  await page.locator('#stream').evaluate(n => { n.textContent = '**after**'; });
+  await page.waitForFunction(() => document.querySelector('#stream + .gmr-markdown strong')?.textContent === 'after');
+
+  // 9. Mermaid header icon placed OUTSIDE #dl-wrap, horizontally to the left of Download, and clicking does NOT trigger download
+  await page.locator('#mermaid-block .gmr-diagram-body svg').waitFor({ timeout: 20000 });
+  await page.locator('#mermaid-nolabel .gmr-diagram-body svg').waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('iframe.gmr-sandbox-worker').count(), 1);
+  assert.equal(await page.locator('#mermaid-block .gmr-diagram-bar').count(), 0);
+  assert.equal(await page.locator('#dl-wrap .gmr-icon-btn').count(), 0);
+  assert.equal(await page.locator('#mermaid-block .code-block-decoration > span').textContent(), 'Mermaid');
+
+  const headerToggle = page.locator('#mermaid-block .code-block-decoration .buttons > .gmr-icon-btn');
+  assert.equal(await headerToggle.isVisible(), true);
+  const [toggleBox, dlBox] = await Promise.all([headerToggle.boundingBox(), page.locator('#dl-wrap').boundingBox()]);
+  assert.ok(toggleBox.x < dlBox.x, 'Toggle icon should be to the left of Download');
+  assert.ok(Math.abs((toggleBox.y + toggleBox.height / 2) - (dlBox.y + dlBox.height / 2)) < 8, 'Toggle icon should be horizontally aligned with Download');
+
+  await headerToggle.click();
+  assert.equal(await page.evaluate(() => window.__dlClicks ?? 0), 0);
+  assert.equal(await page.locator('#mermaid-block pre').isVisible(), true);
+  assert.equal(await headerToggle.getAttribute('aria-label'), '図を表示');
+
+  await headerToggle.click();
+  assert.equal(await page.evaluate(() => window.__dlClicks ?? 0), 0);
+  assert.equal(await page.locator('#mermaid-block pre').isVisible(), false);
+  assert.equal(await page.locator('#mermaid-block .gmr-diagram-body svg').isVisible(), true);
+  assert.equal(await headerToggle.getAttribute('aria-label'), 'コードを表示');
+
+  // Update Mermaid diagram source and verify fast re-render without duplicate header icons
+  await page.locator('#mermaid-block pre code').evaluate(n => { n.textContent = 'flowchart LR\nUpdatedStart --> UpdatedEnd'; });
+  await page.locator('#mermaid-block .gmr-diagram-body svg', { hasText: 'UpdatedEnd' }).waitFor({ timeout: 20000 });
+  assert.equal(await page.locator('#mermaid-block .gmr-icon-btn').count(), 1);
+
+  // 10. Invalid Mermaid cleans up diagram & header icon and leaves native <pre> visible
+  await page.waitForFunction(() => document.querySelectorAll('#mermaid-invalid .gmr-diagram').length === 0, { timeout: 20000 });
+  assert.equal(await page.locator('#mermaid-invalid .gmr-icon-btn').count(), 0);
+  assert.equal(await page.locator('#mermaid-invalid pre').isVisible(), true);
+  assert.equal(await page.locator('#mermaid-invalid pre').getAttribute('data-gmr-hidden'), null);
+  assert.equal(await page.locator('#mermaid-unsafe .gmr-diagram').count(), 0);
+  assert.equal(await page.locator('#mermaid-unsafe pre').isVisible(), true);
+
+  console.log('Browser smoke test passed');
+} finally {
+  await context?.close();
+  await rm(profile, { recursive: true, force: true });
+}

@@ -1,0 +1,1 @@
+html { color-scheme: light; } html.dark { color-scheme: dark; } body { margin: 8px; background: transparent; font-family: system-ui, sans-serif; } #diagram { width: 100%; overflow: auto; } #diagram svg { display: block; max-width: 100%; height: auto; margin-inline: auto; }
