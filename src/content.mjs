@@ -1,6 +1,6 @@
 import { parseMarkdown } from './markdown.mjs';
 import DOMPurify from 'dompurify';
-import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
+import { MAX_CODE, hasMarkdown, normalizeLanguage, looksLikeMermaid, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
 
 const OWN = 'data-gmr-owned', HIDDEN = 'data-gmr-hidden';
 const ROOT = 'model-response message-content .markdown, model-response message-content.markdown, model-response .presented-response-container .markdown';
@@ -405,6 +405,7 @@ function processRichAlert(quote) {
     }
   }
   processGeminiSearchLinks(clone);
+  processDuplicateLinks(clone);
 
   const wrapper = document.createElement('div');
   wrapper.className = 'gmr-markdown';
@@ -557,6 +558,106 @@ function processGeminiSearchLinks(root) {
     a.setAttribute('rel', 'noopener noreferrer');
   }
 }
+function prevSiblingNonEmpty(node) {
+  let n = node?.previousSibling ?? null;
+  while (n && (n.nodeType === Node.COMMENT_NODE || (n.nodeType === Node.TEXT_NODE && !n.nodeValue))) n = n.previousSibling;
+  return n;
+}
+function nextSiblingNonEmpty(node) {
+  let n = node?.nextSibling ?? null;
+  while (n && (n.nodeType === Node.COMMENT_NODE || (n.nodeType === Node.TEXT_NODE && !n.nodeValue))) n = n.nextSibling;
+  return n;
+}
+function linkNodeUrl(node) {
+  if (!node || node.nodeType !== Node.ELEMENT_NODE) return null;
+  const a = node.tagName === 'A' ? node : (node.querySelectorAll('a').length === 1 ? node.querySelector('a') : null);
+  if (!a || (node !== a && node.textContent.trim() !== a.textContent.trim())) return null;
+  const textUrl = normalizeHttpUrl(a.textContent ?? '');
+  const href = a.getAttribute('href') ?? '';
+  const hrefUrl = normalizeHttpUrl(unwrapGeminiSearchUrl(href) ?? href);
+  if (textUrl && (!hrefUrl || textUrl === hrefUrl)) return textUrl;
+  return null;
+}
+function processDuplicateLinks(root) {
+  // Collapse redundant [https://example.com](https://example.com) pairs into a single link.
+  for (const a of [...root.querySelectorAll('a')]) {
+    if (!a.isConnected || a.closest('pre, code-block, code')) continue;
+    const host = a.closest('response-element') ?? a.closest('link-block') ?? a;
+    if (!host.isConnected || !root.contains(host)) continue;
+    const u1 = linkNodeUrl(host);
+    if (!u1) continue;
+
+    const prev = prevSiblingNonEmpty(host);
+    const next = nextSiblingNonEmpty(host);
+    // Pattern 1: [<a>U</a>](<a>U</a>)
+    if (prev?.nodeType === Node.TEXT_NODE && prev.nodeValue.endsWith('[') && next?.nodeType === Node.TEXT_NODE && next.nodeValue === '](') {
+      const second = nextSiblingNonEmpty(next);
+      const after = nextSiblingNonEmpty(second);
+      const u2 = linkNodeUrl(second);
+      if (u2 && isSameHttpUrl(u1, u2) && after?.nodeType === Node.TEXT_NODE && after.nodeValue.startsWith(')')) {
+        prev.nodeValue = prev.nodeValue.slice(0, -1);
+        next.remove();
+        second.remove();
+        after.nodeValue = after.nodeValue.slice(1);
+        continue;
+      }
+    }
+    // Pattern 2: [<a>U</a>](U)
+    if (prev?.nodeType === Node.TEXT_NODE && prev.nodeValue.endsWith('[') && next?.nodeType === Node.TEXT_NODE) {
+      const m = /^\]\((https?:\/\/[^\s)]+)\)/.exec(next.nodeValue);
+      if (m && isSameHttpUrl(u1, m[1])) {
+        prev.nodeValue = prev.nodeValue.slice(0, -1);
+        next.nodeValue = next.nodeValue.slice(m[0].length);
+        continue;
+      }
+    }
+    // Pattern 3: [U](<a>U</a>)
+    if (prev?.nodeType === Node.TEXT_NODE && next?.nodeType === Node.TEXT_NODE && next.nodeValue.startsWith(')')) {
+      const m = /\[(https?:\/\/[^\s\]]+)\]\($/.exec(prev.nodeValue);
+      if (m && isSameHttpUrl(m[1], u1)) {
+        prev.nodeValue = prev.nodeValue.slice(0, -m[0].length);
+        next.nodeValue = next.nodeValue.slice(1);
+      }
+    }
+  }
+  // Pattern 4: Plain text [U](U) inside mixed-DOM text nodes.
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+  let current;
+  while ((current = walker.nextNode())) {
+    if (!current.nodeValue?.includes('](')) continue;
+    const parent = current.parentElement;
+    if (!parent || isOwn(parent) || parent.closest('a, pre, code-block, code, script, style')) continue;
+    textNodes.push(current);
+  }
+  const re = /\[(https?:\/\/[^\s\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  for (const node of textNodes) {
+    const value = node.nodeValue ?? '';
+    re.lastIndex = 0;
+    let m, last = 0;
+    const frag = document.createDocumentFragment();
+    let replaced = false;
+    while ((m = re.exec(value))) {
+      if (!isSameHttpUrl(m[1], m[2])) continue;
+      const href = normalizeHttpUrl(m[1]);
+      if (!href) continue;
+      if (m.index > last) frag.append(value.slice(last, m.index));
+      const link = document.createElement('a');
+      own(link);
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = m[1];
+      frag.append(link);
+      last = m.index + m[0].length;
+      replaced = true;
+    }
+    if (replaced) {
+      if (last < value.length) frag.append(value.slice(last));
+      node.replaceWith(frag);
+    }
+  }
+}
 function process(root) {
   if (!root.isConnected || isOwn(root)) return;
   root.classList.add('gmr-native');
@@ -628,6 +729,7 @@ function process(root) {
   }
   processGeminiFootnotes(root);
   processGeminiSearchLinks(root);
+  processDuplicateLinks(root);
   for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre);
 }
 function add(root) { if (root && !isOwn(root)) pending.add(root); }
