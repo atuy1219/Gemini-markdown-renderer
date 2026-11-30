@@ -7,8 +7,14 @@ const ROOT = 'model-response message-content .markdown, model-response message-c
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const QUEUE_TIMEOUT_MS = 60000;
 const EXEC_TIMEOUT_MS = 15000;
+const BUSY_FALLBACK_MS = 2500;
+const MAX_TIMEOUT_RETRIES = 2;
+
 const entries = new Map();
 const settledMermaidCache = new WeakMap();
+const timeoutRetryCount = new WeakMap();
+const nodeVersion = new WeakMap();
+const busyFallbackTimers = new WeakMap();
 const pending = new Set();
 let timer = 0;
 
@@ -33,6 +39,32 @@ let lastTheme = isDarkTheme();
 
 const own = node => { node.setAttribute(OWN, ''); return node; };
 const isOwn = n => (n.nodeType === 1 ? n : n.parentElement)?.closest(`[${OWN}]`);
+
+function bumpAncestors(node, stopAt) {
+  for (let n = node; n; n = n.parentElement) {
+    if (n.nodeType === 1) nodeVersion.set(n, (nodeVersion.get(n) ?? 0) + 1);
+    if (n === stopAt) break;
+  }
+}
+
+function clearBusyFallback(root) {
+  const id = busyFallbackTimers.get(root);
+  if (id) {
+    clearTimeout(id);
+    busyFallbackTimers.delete(root);
+  }
+}
+
+function scheduleBusyFallback(root) {
+  clearBusyFallback(root);
+  const id = setTimeout(() => {
+    busyFallbackTimers.delete(root);
+    if (!root.isConnected || isOwn(root)) return;
+    const isDark = isDarkTheme();
+    for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre, isDark);
+  }, BUSY_FALLBACK_MS);
+  busyFallbackTimers.set(root, id);
+}
 
 function makeSvgIcon(type) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -266,10 +298,13 @@ function textWithBreaks(node) {
   return Array.from(node.childNodes, textWithBreaks).join('');
 }
 function plain(el) {
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT);
-  let n;
-  while ((n = walker.nextNode())) {
-    if (n.tagName !== 'BR' && !n.hasAttribute(OWN) && !isOwn(n)) return false;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT, {
+    acceptNode(node) {
+      return node.hasAttribute(OWN) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  while (walker.nextNode()) {
+    if (walker.currentNode.tagName !== 'BR') return false;
   }
   return true;
 }
@@ -455,9 +490,10 @@ function processPlain(el, isDark, sources = [el], override = null) {
 }
 function processRichAlert(quote, isDark) {
   // Support Gemini-rendered blockquotes containing inline <code>, <b>, <a>, etc.
+  // Use mutation generation number so tag/attribute/text changes are detected without innerHTML serialization.
   const first = firstTextNode(quote);
   const marker = first ? parseAlertMarker(first.nodeValue ?? '') : null;
-  const key = `alert:${textWithBreaks(quote)}|${quote.getElementsByTagName('*').length}:${isDark}`;
+  const key = `alert:${nodeVersion.get(quote) ?? 0}:${isDark}`;
   const prev = entries.get(quote);
   if (!marker) {
     if (prev) remove(quote);
@@ -524,13 +560,27 @@ function processCode(pre, isDark) {
     headerSlot: findHeaderSlot(pre),
     isDark,
     autoDetect,
-    onReady: () => { pre.setAttribute(HIDDEN, ''); },
+    onReady: () => {
+      timeoutRetryCount.delete(pre);
+      pre.setAttribute(HIDDEN, '');
+    },
     onNotMermaid: () => {
+      timeoutRetryCount.delete(pre);
       settledMermaidCache.set(pre, key);
       remove(pre);
     },
     onFail: err => {
-      if (err?.stage !== 'timeout') settledMermaidCache.set(pre, key);
+      if (err?.stage === 'timeout') {
+        const rec = timeoutRetryCount.get(pre);
+        const attempts = rec?.key === key ? rec.count + 1 : 1;
+        timeoutRetryCount.set(pre, { key, count: attempts });
+        if (attempts >= MAX_TIMEOUT_RETRIES) {
+          settledMermaidCache.set(pre, key);
+          console.warn(`[GMR] Mermaid timeout retry limit reached (${MAX_TIMEOUT_RETRIES}); keeping native code`);
+        }
+      } else {
+        settledMermaidCache.set(pre, key);
+      }
       remove(pre);
     },
     onToggle: showingCode => {
@@ -549,7 +599,7 @@ function processTask(li) {
   }
   const first = firstTextNode(li);
   const match = first ? /^\s*\[([ xX])\]\s+/.exec(first.nodeValue ?? '') : null;
-  const key = `task:${textWithBreaks(li)}|${li.getElementsByTagName('*').length}`;
+  const key = `task:${nodeVersion.get(li) ?? 0}`;
   const old = entries.get(li);
   if (old?.key === key && old.view.isConnected) return true;
   if (old) remove(li);
@@ -841,9 +891,13 @@ function process(root, isDark) {
   processGeminiSearchLinks(root);
   processInlineCodeAutoLinks(root);
   processDuplicateLinks(root);
-  // Defer Mermaid rendering while Gemini is still streaming this response (aria-busy="true").
+  // Defer Mermaid rendering while Gemini is still streaming this response (aria-busy="true"),
+  // with an inactivity fallback so diagrams still render if aria-busy is never cleared.
   const isBusy = root.getAttribute('aria-busy') === 'true' || Boolean(root.closest('[aria-busy="true"]'));
-  if (!isBusy) {
+  if (isBusy) {
+    if (root.querySelector('pre')) scheduleBusyFallback(root);
+  } else {
+    clearBusyFallback(root);
     for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre, isDark);
   }
 }
@@ -890,7 +944,11 @@ new MutationObserver(records => {
     }
     const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
     const root = el?.closest(ROOT);
-    if (root) { add(root); shouldSchedule = true; }
+    if (root) {
+      bumpAncestors(el, root);
+      add(root);
+      shouldSchedule = true;
+    }
   }
   if (shouldSchedule) schedule();
 }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-busy'] });
