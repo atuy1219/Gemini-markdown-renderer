@@ -58,3 +58,17 @@
 .dark-theme .gmr-markdown .markdown-alert-caution { --gmr-alert: #f85149; }
 .gmr-markdown :is(.footnotes,[data-footnotes]) { border-top: 1px solid var(--gmr-border); font-size: .9em; margin-top: 1em; padding-top: .5em; }
 .gmr-markdown .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Hide Gemini app download upsell prompts */
+chat-app-banners.app-upsell-banner,
+get-app-button,
+desktop-get-app-button,
+.buttons-container:has(> get-app-button:only-child) {
+  display: none !important;
+}
+/* Keep prompt input at least 16px on touch devices to avoid focus auto-zoom */
+@media (pointer: coarse) {
+  rich-textarea .ql-editor[contenteditable="true"] {
+    font-size: 16px;
+  }
+}
