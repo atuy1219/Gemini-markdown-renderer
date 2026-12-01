@@ -23,6 +23,10 @@ try {
       .download-wrap { display: flex; flex-direction: column; }
     </style></head><body class="light-theme">
     <aside id="outside-sidebar">Sidebar</aside>
+    <chat-app-banners class="app-upsell-banner" id="upsell-banner">Get the Gemini App</chat-app-banners>
+    <div class="buttons-container" id="upsell-only-container"><get-app-button id="upsell-btn"><button>ダウンロード</button></get-app-button></div>
+    <div class="buttons-container" id="mixed-container"><get-app-button><button>ダウンロード</button></get-app-button><button id="keep-btn">Other</button></div>
+    <desktop-get-app-button id="desktop-upsell-btn"><button>Get App</button></desktop-get-app-button>
     <model-response><message-content><div class="markdown">
       <p id="raw">~~removed~~<br>- [x] done<br>- [ ] pending<br><br>| Left | Center | Right |<br>| :--- | :---: | ---: |<br>| 1 | 2 | 3 |</p>
       <p id="inline-ext">++挿入文字++ と 2^10^ と H~2~O</p>
@@ -239,6 +243,64 @@ try {
     const cur = document.querySelector('#mermaid-busy .gmr-diagram-body > svg')?.getAttribute('id');
     return Boolean(cur && cur !== prev);
   }, beforeSvgId, { timeout: 20000 });
+
+  // 13. App download upsell prompts are hidden while non-upsell buttons stay visible
+  assert.equal(await page.locator('#upsell-banner').isVisible(), false);
+  assert.equal(await page.locator('#upsell-btn').isVisible(), false);
+  assert.equal(await page.locator('#upsell-only-container').isVisible(), false);
+  assert.equal(await page.locator('#desktop-upsell-btn').isVisible(), false);
+  assert.equal(await page.locator('#mixed-container').isVisible(), true);
+  assert.equal(await page.locator('#keep-btn').isVisible(), true);
+
+  // 14. Desktop browser keeps its own UA and does not install mobile DNR override rule
+  const desktopWorker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 10000 });
+  const desktopRules = await desktopWorker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules());
+  assert.equal(desktopRules.length, 0);
+
+  // 15. Mobile browser context receives desktop navigator.userAgent & DNR header override while keeping mobile viewport
+  const mobileProfile = await mkdtemp(join(tmpdir(), 'gmr-mobile-test-'));
+  const mobileUa = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36';
+  let mobileContext;
+  try {
+    mobileContext = await chromium.launchPersistentContext(mobileProfile, {
+      ...launchOptions,
+      args: [...launchOptions.args, `--user-agent=${mobileUa}`],
+      viewport: { width: 412, height: 915 },
+      userAgent: mobileUa,
+    });
+    const mobileWorker = mobileContext.serviceWorkers()[0] || await mobileContext.waitForEvent('serviceworker', { timeout: 10000 });
+    await mobileWorker.evaluate(async () => {
+      for (let i = 0; i < 40; i++) {
+        const rules = await chrome.declarativeNetRequest.getDynamicRules();
+        if (rules.length > 0) return;
+        await new Promise(r => setTimeout(r, 50));
+      }
+    });
+    const mobileRules = await mobileWorker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules());
+    assert.equal(mobileRules.length, 1);
+    assert.equal(mobileRules[0].action.type, 'modifyHeaders');
+    assert.equal(mobileRules[0].condition.urlFilter, '||gemini.google.com/');
+    await mobileContext.route('https://gemini.google.com/app/gmr-mobile-test', route => route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><p>Mobile test</p></body></html>'
+    }));
+    const mobilePage = await mobileContext.newPage();
+    await mobilePage.goto('https://gemini.google.com/app/gmr-mobile-test');
+    const mobileEnv = await mobilePage.evaluate(() => ({
+      ua: navigator.userAgent,
+      platform: navigator.platform,
+      mobileFlag: navigator.userAgentData ? navigator.userAgentData.mobile : false,
+      innerWidth: window.innerWidth,
+    }));
+    assert.match(mobileEnv.ua, /X11; Linux x86_64/);
+    assert.doesNotMatch(mobileEnv.ua, /Android|Mobile/);
+    assert.equal(mobileEnv.platform, 'Linux x86_64');
+    assert.equal(mobileEnv.mobileFlag, false);
+    assert.equal(mobileEnv.innerWidth, 412);
+  } finally {
+    await mobileContext?.close();
+    await rm(mobileProfile, { recursive: true, force: true });
+  }
 
   console.log('Browser smoke test passed');
 } finally {

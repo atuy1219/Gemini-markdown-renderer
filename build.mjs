@@ -6,4 +6,6 @@ await cp('extension', 'dist', { recursive: true });
 const options = { bundle: true, platform: 'browser', target: 'chrome120', format: 'iife', minify: true, legalComments: 'external', define: { 'process.env.NODE_ENV': '"production"' }, loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.svg': 'dataurl', '.png': 'dataurl' } };
 await build({ ...options, entryPoints: ['src/content.mjs'], outfile: 'dist/content.js' });
 await build({ ...options, entryPoints: ['src/mermaid.mjs'], outfile: 'dist/mermaid.js' });
+await build({ ...options, entryPoints: ['src/background.mjs'], outfile: 'dist/background.js' });
+await build({ ...options, entryPoints: ['src/desktop-ua.mjs'], outfile: 'dist/desktop-ua.js' });
 console.log('Built dist/ — load unpacked in chrome://extensions');
