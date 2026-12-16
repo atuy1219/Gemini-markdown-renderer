@@ -220,8 +220,8 @@ StreamWait --&gt; SettledOK</code></pre>
   );
 
   // 3. Task lists including Gemini's <li><p>[x] <b>...</b></p></li> DOM + decoration tag change detection
-  assert.equal(await page.locator('.gmr-task input:checked').count(), 2);
-  assert.equal(await page.locator('.gmr-task input:not(:checked)').count(), 1);
+  assert.equal(await page.locator('model-response .gmr-task input:checked').count(), 2);
+  assert.equal(await page.locator('model-response .gmr-task input:not(:checked)').count(), 1);
   assert.equal(await page.locator('#task-wrapped-done + .gmr-task b').textContent(), '完了');
   assert.equal(await page.locator('#task-wrapped-todo + .gmr-task').textContent(), '未完了');
   // Replace <b> with <em> keeping identical textContent: generation-based cache must detect and re-render.
