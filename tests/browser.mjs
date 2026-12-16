@@ -97,7 +97,83 @@ try {
         <pre><code class="language-mermaid">flowchart LR
 MD --&gt; OK</code></pre>
       </code-block>
-    </div></message-content></dual-model-response></body></html>`
+    </div></message-content></dual-model-response>
+    <div data-root-style="light">
+      <section data-test-id="user-query" id="new-ui-user-query">
+        <div data-testid="user-prompt-content"><p id="new-ui-user-p"><span class="x1ghz6dp x1717udv">++user-should-stay-raw++</span></p></div>
+      </section>
+      <section data-test-id="model-response" data-turn-status="settled" id="new-ui-settled-turn">
+        <div data-model-response-turn-id="r_new_ui_1">
+          <div data-inline-copy-host="">
+            <div><p id="new-ui-inline" class="x9f619 xeuugli" dir="ltr"><span class="x1ghz6dp x1717udv x17kjdy0">++新UI挿入++ と 2^16^</span></p></div>
+            <div><p id="new-ui-fn-ref" class="x9f619" dir="ltr"><span class="x1ghz6dp x1717udv">Ref[^newfn].</span></p></div>
+            <div><p id="new-ui-fn-def" class="x9f619" dir="ltr"><span class="x1ghz6dp x1717udv">[^newfn]: New UI footnote.</span></p></div>
+            <section data-test-id="confirmation-action-card" id="new-ui-confirm-card">
+              <p id="new-ui-card-p"><span class="x1ghz6dp">++card-raw++</span></p>
+              <pre id="new-ui-card-pre"><code>flowchart LR
+ToolA --&gt; ToolB</code></pre>
+            </section>
+            <blockquote id="new-ui-alert" class="x1ghz6dp" dir="ltr">
+              <div aria-hidden="true" class="x9f619 x10l6tqk" style="--x-width: 1.3px;"></div>
+              <div class="x9f619">
+                <p dir="ltr"><span class="x1ghz6dp x1717udv">[!NOTE]
+新UIの<code>alert</code>テスト</span></p>
+              </div>
+            </blockquote>
+            <ul>
+              <li id="new-ui-task" class="x9f619">
+                <div aria-hidden="true" data-hide-from-message-actions=""><svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="2"></circle></svg></div>
+                <div class="x9f619"><div class="x9f619"><p dir="ltr"><span class="x1ghz6dp">[x] 新UI<b>タスク</b></span></p></div></div>
+              </li>
+            </ul>
+            <div data-testid="code-block" id="new-ui-mermaid" translate="no">
+              <div data-suppress-highlight-to-ask="" style="display: flex; justify-content: space-between; align-items: center;">
+                <span class="x1ghz6dp">Mermaid</span>
+                <div class="x78zum5 x6s0dn4" style="display: flex; align-items: center; gap: 4px;">
+                  <button type="button" data-testid="download-code-button" aria-label="コードをダウンロードする"><span aria-hidden="true">arrow_circle_down</span></button>
+                  <button type="button" data-testid="gem-copy-button" aria-label="コードをコピー"><span aria-hidden="true">content_copy</span></button>
+                </div>
+              </div>
+              <div dir="ltr" role="presentation">
+                <div role="region" aria-label="Mermaid" class="base-ui-disable-scrollbar x9f619">
+                  <div role="presentation">
+                    <pre dir="ltr"><code data-testid="code-content" class="x1ghz6dp">flowchart LR
+NewUI --&gt; Rendered</code></pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div data-testid="code-block" id="new-ui-js" translate="no">
+              <div data-suppress-highlight-to-ask="">
+                <span class="x1ghz6dp">JavaScript</span>
+                <div><button type="button" data-testid="gem-copy-button">Copy</button></div>
+              </div>
+              <div dir="ltr" role="presentation">
+                <div role="region" aria-label="JavaScript">
+                  <pre dir="ltr"><code data-testid="code-content">const x = 1;</code></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section data-test-id="model-response" data-turn-status="streaming" id="new-ui-streaming-turn">
+        <div data-model-response-turn-id="r_new_ui_2">
+          <div data-testid="code-block" id="new-ui-streaming-mermaid" translate="no">
+            <div data-suppress-highlight-to-ask="">
+              <span class="x1ghz6dp">Mermaid</span>
+              <div><button type="button" data-testid="gem-copy-button">Copy</button></div>
+            </div>
+            <div dir="ltr" role="presentation">
+              <div role="region" aria-label="Mermaid">
+                <pre dir="ltr"><code data-testid="code-content">flowchart LR
+StreamWait --&gt; SettledOK</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div></body></html>`
   }));
 
   const page = await context.newPage();
@@ -326,6 +402,43 @@ MD --&gt; OK</code></pre>
   assert.equal(await page.locator('#span-rich-alert + .gmr-markdown .markdown-alert-tip code').textContent(), 'span');
   assert.doesNotMatch(await page.locator('#span-rich-alert + .gmr-markdown').textContent(), /\[!TIP\]/);
   await page.locator('#md-content-mermaid .gmr-diagram-body svg').waitFor({ timeout: 20000 });
+
+  // 17. New React + Base UI + StyleX Gemini Web DOM
+  assert.equal(await page.locator('#new-ui-user-p + .gmr-markdown').count(), 0);
+  assert.equal(await page.locator('#new-ui-inline + .gmr-markdown ins').textContent(), '新UI挿入');
+  assert.equal(await page.locator('#new-ui-inline + .gmr-markdown sup').textContent(), '16');
+  const newUiFnRef = page.locator('#new-ui-settled-turn .gmr-markdown a[data-footnote-ref]').first();
+  await newUiFnRef.waitFor();
+  assert.equal(await newUiFnRef.evaluate(a => Boolean(document.getElementById(a.hash.slice(1)))), true);
+  // Confirmation action card inside response turn stays untouched
+  assert.equal(await page.locator('#new-ui-card-p + .gmr-markdown').count(), 0);
+  assert.equal(await page.locator('#new-ui-confirm-card .gmr-diagram').count(), 0);
+  assert.equal(await page.locator('#new-ui-card-pre').isVisible(), true);
+  // New UI blockquote alert strips decorative aria-hidden bar and [!NOTE] marker
+  assert.equal(await page.locator('#new-ui-alert + .gmr-markdown .markdown-alert-note .markdown-alert-title').textContent(), 'Note');
+  assert.equal(await page.locator('#new-ui-alert + .gmr-markdown .markdown-alert-note code').textContent(), 'alert');
+  assert.doesNotMatch(await page.locator('#new-ui-alert + .gmr-markdown').textContent(), /\[!NOTE\]/);
+  assert.equal(await page.locator('#new-ui-alert + .gmr-markdown .markdown-alert-note > [aria-hidden="true"]').count(), 0);
+  // New UI task list item strips decorative SVG bullet and renders checkbox
+  assert.equal(await page.locator('#new-ui-task + .gmr-task input:checked').count(), 1);
+  assert.equal(await page.locator('#new-ui-task + .gmr-task b').textContent(), 'タスク');
+  assert.equal(await page.locator('#new-ui-task + .gmr-task svg').count(), 0);
+  // New UI code-block Mermaid renders, mounts header toggle before download button, and toggles cleanly
+  await page.locator('#new-ui-mermaid .gmr-diagram-body svg', { hasText: 'Rendered' }).waitFor({ timeout: 20000 });
+  const newUiToggle = page.locator('#new-ui-mermaid .gmr-icon-btn');
+  assert.equal(await newUiToggle.isVisible(), true);
+  await newUiToggle.click();
+  assert.equal(await page.locator('#new-ui-mermaid pre').isVisible(), true);
+  await newUiToggle.click();
+  assert.equal(await page.locator('#new-ui-mermaid pre').isVisible(), false);
+  // Non-Mermaid new UI code-block stays untouched
+  assert.equal(await page.locator('#new-ui-js .gmr-diagram').count(), 0);
+  assert.equal(await page.locator('#new-ui-js pre').isVisible(), true);
+  // data-turn-status="streaming" defers Mermaid until "settled"
+  assert.equal(await page.locator('#new-ui-streaming-mermaid .gmr-diagram').count(), 0);
+  assert.equal(await page.locator('#new-ui-streaming-mermaid pre').isVisible(), true);
+  await page.locator('#new-ui-streaming-turn').evaluate(n => n.setAttribute('data-turn-status', 'settled'));
+  await page.locator('#new-ui-streaming-mermaid .gmr-diagram-body svg', { hasText: 'SettledOK' }).waitFor({ timeout: 20000 });
 
   console.log('Browser smoke test passed');
 } finally {
