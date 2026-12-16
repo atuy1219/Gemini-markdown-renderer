@@ -1,6 +1,6 @@
 {
   "name": "gemini-markdown-renderer",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Local DOM Markdown and Mermaid renderer extension for Gemini web.",
   "author": "atuy1219",
   "license": "MIT",

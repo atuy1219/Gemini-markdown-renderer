@@ -17,6 +17,7 @@ try {
   context = await chromium.launchPersistentContext(profile, launchOptions);
   await context.route('https://gemini.google.com/app/gmr-test', route => route.fulfill({
     contentType: 'text/html; charset=utf-8',
+    headers: { 'content-security-policy': "require-trusted-types-for 'script'" },
     body: `<!doctype html><html><head><style>
       .code-block-decoration { display: flex; justify-content: space-between; align-items: center; }
       .buttons { display: flex; align-items: center; gap: 4px; }
@@ -85,7 +86,18 @@ try {
         <div class="code-block-decoration"><span>コード スニペット</span><div class="buttons"><button>Copy</button></div></div>
         <pre><code>flowchart LR\nBusyStart --&gt; BusyEnd</code></pre>
       </code-block>
-    </div></message-content></model-response></body></html>`
+    </div></message-content></model-response>
+    <dual-model-response><message-content><div class="md-content" id="md-content-only" aria-busy="false" style="--animation-duration: 400ms; --fade-animation-function: ease-out;">
+      <p id="span-inline" dir="ltr" data-path-to-node="0" class="first-token"><span class>++挿入トークン++</span><span> と 2^8^ と H~2~O</span></p>
+      <p id="span-deflist"><span _ngcontent-ng-c123="">用語2</span><br><span>: トークン定義</span></p>
+      <p id="span-styled-keep"><span style="color: red">++keep-raw++</span></p>
+      <blockquote id="span-rich-alert"><p><span class>[!TIP]</span><br><span><code>span</code> 内でも動作します。</span></p></blockquote>
+      <code-block id="md-content-mermaid">
+        <div class="code-block-decoration"><span>mermaid</span><div class="buttons"><button>Copy</button></div></div>
+        <pre><code class="language-mermaid">flowchart LR
+MD --&gt; OK</code></pre>
+      </code-block>
+    </div></message-content></dual-model-response></body></html>`
   }));
 
   const page = await context.newPage();
@@ -301,6 +313,19 @@ try {
     await mobileContext?.close();
     await rm(mobileProfile, { recursive: true, force: true });
   }
+
+  // 16. Gemini's newer .md-content container (without .markdown), dual-model-response, and streaming <span> token wrappers
+  await page.locator('#span-inline + .gmr-markdown ins').waitFor();
+  assert.equal(await page.locator('#span-inline + .gmr-markdown ins').textContent(), '挿入トークン');
+  assert.equal(await page.locator('#span-inline + .gmr-markdown sup').textContent(), '8');
+  assert.equal(await page.locator('#span-inline + .gmr-markdown sub').textContent(), '2');
+  assert.equal(await page.locator('#span-deflist + .gmr-markdown dl dt').textContent(), '用語2');
+  assert.equal(await page.locator('#span-deflist + .gmr-markdown dl dd').textContent(), 'トークン定義');
+  assert.equal(await page.locator('#span-styled-keep').isVisible(), true);
+  assert.equal(await page.locator('#span-styled-keep + .gmr-markdown').count(), 0);
+  assert.equal(await page.locator('#span-rich-alert + .gmr-markdown .markdown-alert-tip code').textContent(), 'span');
+  assert.doesNotMatch(await page.locator('#span-rich-alert + .gmr-markdown').textContent(), /\[!TIP\]/);
+  await page.locator('#md-content-mermaid .gmr-diagram-body svg').waitFor({ timeout: 20000 });
 
   console.log('Browser smoke test passed');
 } finally {
