@@ -3,7 +3,8 @@ import DOMPurify from 'dompurify';
 import { MAX_CODE, hasMarkdown, normalizeLanguage, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, cleanInlineCodeAutoLinks, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
 
 const OWN = 'data-gmr-owned', HIDDEN = 'data-gmr-hidden';
-const ROOT = 'model-response message-content .markdown, model-response message-content.markdown, model-response .presented-response-container .markdown';
+const RESPONSE_HOST = 'model-response, dual-model-response, message-content';
+const ROOT = 'message-content :is(.markdown, .md-content), message-content:is(.markdown, .md-content), :is(model-response, dual-model-response) .presented-response-container :is(.markdown, .md-content)';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const QUEUE_TIMEOUT_MS = 60000;
 const EXEC_TIMEOUT_MS = 15000;
@@ -297,6 +298,24 @@ function textWithBreaks(node) {
   if (node.hasAttribute(OWN)) return '';
   return Array.from(node.childNodes, textWithBreaks).join('');
 }
+const PLAIN_SPAN_CLASSES = new Set(['ng-star-inserted', 'fade-in', 'token', 'first-token']);
+function isPlainSpan(node) {
+  if (node.tagName !== 'SPAN') return false;
+  for (const attr of node.attributes) {
+    const name = attr.name;
+    if (name === 'class') {
+      for (const cls of node.classList) {
+        if (!PLAIN_SPAN_CLASSES.has(cls) && !/^fade-/.test(cls) && !/^token-/.test(cls)) return false;
+      }
+      continue;
+    }
+    if (name === 'dir' || name.startsWith('_ngcontent-') || name.startsWith('_nghost-') || name === 'data-path-to-node' || name === 'data-index-in-node') {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
 function plain(el) {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node) {
@@ -304,7 +323,8 @@ function plain(el) {
     }
   });
   while (walker.nextNode()) {
-    if (walker.currentNode.tagName !== 'BR') return false;
+    const cur = walker.currentNode;
+    if (cur.tagName !== 'BR' && !isPlainSpan(cur)) return false;
   }
   return true;
 }
@@ -508,9 +528,15 @@ function processRichAlert(quote, isDark) {
   if (cloneFirst) {
     cloneFirst.nodeValue = (cloneFirst.nodeValue ?? '').slice(marker.length);
     if (!cloneFirst.nodeValue.trim()) {
-      const parent = cloneFirst.parentElement;
-      const next = cloneFirst.nextSibling;
+      let parent = cloneFirst.parentElement;
+      let next = cloneFirst.nextSibling;
       cloneFirst.remove();
+      while (parent && parent !== clone && parent.tagName === 'SPAN' && !parent.textContent.trim() && !parent.querySelector('img, svg, input, code')) {
+        next = parent.nextSibling;
+        const up = parent.parentElement;
+        parent.remove();
+        parent = up;
+      }
       if (next?.nodeType === Node.ELEMENT_NODE && next.tagName === 'BR') next.remove();
       if (parent && parent !== clone && parent.tagName === 'P' && !parent.textContent.trim() && !parent.querySelector('img, svg, input, code')) {
         parent.remove();
@@ -901,12 +927,16 @@ function process(root, isDark) {
     for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre, isDark);
   }
 }
-function add(root) { if (root && !isOwn(root)) pending.add(root); }
+function add(root) {
+  if (!root || isOwn(root) || root.closest('user-query')) return;
+  const outer = root.parentElement?.closest(ROOT);
+  pending.add(outer && !isOwn(outer) && !outer.closest('user-query') ? outer : root);
+}
 function schedule() {
   if (timer) return;
   timer = setTimeout(() => {
     timer = 0;
-    for (const [source, entry] of entries) if (!source.isConnected || !source.closest('model-response') || !entry.view.isConnected || entry.sources.some(n => !n.isConnected)) remove(source);
+    for (const [source, entry] of entries) if (!source.isConnected || !source.closest(RESPONSE_HOST) || !entry.view.isConnected || entry.sources.some(n => !n.isConnected)) remove(source);
     const roots = [...pending]; pending.clear();
     if (!roots.length) return;
     const isDark = isDarkTheme();
@@ -925,9 +955,14 @@ new MutationObserver(records => {
   for (const m of records) {
     if (isOwn(m.target)) continue;
     if (m.type === 'attributes') {
-      if (m.target.nodeType === 1 && m.target.matches(ROOT)) {
-        add(m.target);
-        shouldSchedule = true;
+      if (m.target.nodeType === 1) {
+        if (m.target.matches(ROOT)) {
+          add(m.target);
+          shouldSchedule = true;
+        } else {
+          const nested = m.target.querySelectorAll(ROOT);
+          if (nested.length) { nested.forEach(add); shouldSchedule = true; }
+        }
       }
       continue;
     }
