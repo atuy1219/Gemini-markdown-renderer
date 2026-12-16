@@ -2,7 +2,7 @@
 .gmr-sandbox-worker { position: fixed !important; left: -9999px !important; top: -9999px !important; width: 960px !important; height: 600px !important; border: 0 !important; visibility: hidden !important; pointer-events: none !important; }
 .gmr-native, .gmr-markdown, .gmr-code, .gmr-diagram { --gmr-bg: #f5f7fa; --gmr-fg: #24292f; --gmr-border: #d0d7de; --gmr-muted: #57606a; }
 @media (prefers-color-scheme: dark) { .gmr-native, .gmr-markdown, .gmr-code, .gmr-diagram { --gmr-bg: #171b21; --gmr-fg: #e6edf3; --gmr-border: #404650; --gmr-muted: #9da7b3; } }
-.dark-theme :is(.gmr-native,.gmr-markdown,.gmr-code,.gmr-diagram) { --gmr-bg: #171b21; --gmr-fg: #e6edf3; --gmr-border: #404650; --gmr-muted: #9da7b3; }
+:is(.dark-theme,[data-root-style="dark"]) :is(.gmr-native,.gmr-markdown,.gmr-code,.gmr-diagram) { --gmr-bg: #171b21; --gmr-fg: #e6edf3; --gmr-border: #404650; --gmr-muted: #9da7b3; }
 .gmr-markdown { min-width: 0; overflow-wrap: anywhere; }
 .gmr-markdown > :first-child { margin-top: 0; } .gmr-markdown > :last-child { margin-bottom: 0; }
 .gmr-markdown :is(h1,h2,h3,h4,h5,h6) { font-weight: 600; line-height: 1.35; margin-block: 1em .5em; }
@@ -51,11 +51,11 @@
   .gmr-markdown .markdown-alert-warning { --gmr-alert: #d29922; }
   .gmr-markdown .markdown-alert-caution { --gmr-alert: #f85149; }
 }
-.dark-theme .gmr-markdown .markdown-alert { --gmr-alert: #4493f8; }
-.dark-theme .gmr-markdown .markdown-alert-tip { --gmr-alert: #3fb950; }
-.dark-theme .gmr-markdown .markdown-alert-important { --gmr-alert: #ab7df8; }
-.dark-theme .gmr-markdown .markdown-alert-warning { --gmr-alert: #d29922; }
-.dark-theme .gmr-markdown .markdown-alert-caution { --gmr-alert: #f85149; }
+:is(.dark-theme,[data-root-style="dark"]) .gmr-markdown .markdown-alert { --gmr-alert: #4493f8; }
+:is(.dark-theme,[data-root-style="dark"]) .gmr-markdown .markdown-alert-tip { --gmr-alert: #3fb950; }
+:is(.dark-theme,[data-root-style="dark"]) .gmr-markdown .markdown-alert-important { --gmr-alert: #ab7df8; }
+:is(.dark-theme,[data-root-style="dark"]) .gmr-markdown .markdown-alert-warning { --gmr-alert: #d29922; }
+:is(.dark-theme,[data-root-style="dark"]) .gmr-markdown .markdown-alert-caution { --gmr-alert: #f85149; }
 .gmr-markdown :is(.footnotes,[data-footnotes]) { border-top: 1px solid var(--gmr-border); font-size: .9em; margin-top: 1em; padding-top: .5em; }
 .gmr-markdown .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
@@ -68,7 +68,8 @@ desktop-get-app-button,
 }
 /* Keep prompt input at least 16px on touch devices to avoid focus auto-zoom */
 @media (pointer: coarse) {
-  rich-textarea .ql-editor[contenteditable="true"] {
+  rich-textarea .ql-editor[contenteditable="true"],
+  [data-test-id="prompt-input"][contenteditable="true"] {
     font-size: 16px;
   }
 }

@@ -3,8 +3,11 @@ import DOMPurify from 'dompurify';
 import { MAX_CODE, hasMarkdown, normalizeLanguage, safeDiagram, hasFootnotePair, parseGeminiFootnoteLink, normalizeHttpUrl, isSameHttpUrl, cleanInlineCodeAutoLinks, unwrapGeminiSearchUrl, parseAlertMarker, quoteMarkdown } from './rules.mjs';
 
 const OWN = 'data-gmr-owned', HIDDEN = 'data-gmr-hidden';
-const RESPONSE_HOST = 'model-response, dual-model-response, message-content';
-const ROOT = 'message-content :is(.markdown, .md-content), message-content:is(.markdown, .md-content), :is(model-response, dual-model-response) .presented-response-container :is(.markdown, .md-content)';
+const RESPONSE_HOST = 'model-response, dual-model-response, message-content, section[data-test-id="model-response"]';
+const ROOT = 'message-content :is(.markdown, .md-content), message-content:is(.markdown, .md-content), :is(model-response, dual-model-response) .presented-response-container :is(.markdown, .md-content), section[data-test-id="model-response"] [data-model-response-turn-id]';
+const USER_QUERY = 'user-query, [data-test-id="user-query"]';
+const EXCLUDED_CONTAINER = '[data-test-id="confirmation-action-card"]';
+const CODE_BLOCK_HOST = 'code-block, .formatted-code-block-internal-container, .code-block, [data-testid="code-block"]';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const QUEUE_TIMEOUT_MS = 60000;
 const EXEC_TIMEOUT_MS = 15000;
@@ -34,6 +37,9 @@ function isDarkTheme() {
     if (n.classList.contains('dark-theme') || n.getAttribute('data-theme') === 'dark') return true;
     if (n.classList.contains('light-theme') || n.getAttribute('data-theme') === 'light') return false;
   }
+  const rootStyle = document.querySelector('[data-root-style]')?.getAttribute('data-root-style');
+  if (rootStyle === 'dark') return true;
+  if (rootStyle === 'light') return false;
   return darkMedia.matches;
 }
 let lastTheme = isDarkTheme();
@@ -62,7 +68,7 @@ function scheduleBusyFallback(root) {
     busyFallbackTimers.delete(root);
     if (!root.isConnected || isOwn(root)) return;
     const isDark = isDarkTheme();
-    for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre, isDark);
+    for (const pre of root.querySelectorAll('pre')) if (isResponseCodePre(pre, root)) processCode(pre, isDark);
   }, BUSY_FALLBACK_MS);
   busyFallbackTimers.set(root, id);
 }
@@ -254,10 +260,30 @@ function findHeaderLabel(header) {
   return null;
 }
 
+function isResponseCodePre(pre, root) {
+  if (isOwn(pre) || pre.closest(EXCLUDED_CONTAINER)) return false;
+  if (root.matches('[data-model-response-turn-id]')) {
+    return Boolean(pre.closest('[data-testid="code-block"]'));
+  }
+  return true;
+}
+
+function findCodeBlockHeader(host, pre) {
+  const legacy = host.querySelector('.code-block-decoration, .code-block-header, .snippet-clipboard-content-header, [class*="code-block-header"], [class*="decoration"]');
+  if (legacy && !legacy.contains(pre)) return legacy;
+  if (host.matches('[data-testid="code-block"]')) {
+    for (const child of host.children) {
+      if (child.contains(pre) || isOwn(child)) continue;
+      if (child.hasAttribute('data-suppress-highlight-to-ask') || child.querySelector('button, span')) return child;
+    }
+  }
+  return null;
+}
+
 function findHeaderSlot(pre) {
-  const host = pre.closest('code-block, .formatted-code-block-internal-container, .code-block');
+  const host = pre.closest(CODE_BLOCK_HOST);
   if (!host) return null;
-  const header = host.querySelector('.code-block-decoration, .code-block-header, .snippet-clipboard-content-header, [class*="code-block-header"], [class*="decoration"]');
+  const header = findCodeBlockHeader(host, pre);
   if (!header || header.contains(pre)) return null;
   const labelEl = findHeaderLabel(header);
   const buttons = [...header.querySelectorAll('button:not([data-gmr-owned])')];
@@ -305,7 +331,7 @@ function isPlainSpan(node) {
     const name = attr.name;
     if (name === 'class') {
       for (const cls of node.classList) {
-        if (!PLAIN_SPAN_CLASSES.has(cls) && !/^fade-/.test(cls) && !/^token-/.test(cls)) return false;
+        if (!PLAIN_SPAN_CLASSES.has(cls) && !/^fade-/.test(cls) && !/^token-/.test(cls) && !/^x[a-z0-9]{5,7}$/.test(cls)) return false;
       }
       continue;
     }
@@ -330,7 +356,7 @@ function plain(el) {
 }
 function firstTextNode(node) {
   if (node.nodeType === Node.TEXT_NODE) return node.nodeValue?.trim() ? node : null;
-  if (node.nodeType !== Node.ELEMENT_NODE || node.hasAttribute(OWN)) return null;
+  if (node.nodeType !== Node.ELEMENT_NODE || node.hasAttribute(OWN) || node.hasAttribute('data-hide-from-message-actions')) return null;
   for (const child of node.childNodes) {
     const found = firstTextNode(child);
     if (found) return found;
@@ -339,14 +365,27 @@ function firstTextNode(node) {
 }
 function language(pre) {
   const code = pre.querySelector('code') ?? pre;
-  const wrapper = pre.closest('code-block, .formatted-code-block-internal-container, .code-block');
+  const wrapper = pre.closest(CODE_BLOCK_HOST);
   for (const n of [code, pre, wrapper]) {
     if (!n) continue;
     const candidate = n.getAttribute('data-language') || n.getAttribute('lang') || [...n.classList].find(c => /^(?:language-|lang-)/.test(c));
     if (candidate && normalizeLanguage(candidate)) return normalizeLanguage(candidate);
   }
-  const host = pre.closest('code-block') ?? wrapper;
+  if (wrapper) {
+    const region = pre.closest('[role="region"][aria-label]');
+    if (region && wrapper.contains(region)) {
+      const candidate = normalizeLanguage(region.getAttribute('aria-label') ?? '');
+      if (candidate) return candidate;
+    }
+  }
+  const host = pre.closest('code-block, [data-testid="code-block"]') ?? wrapper;
   if (host) {
+    const header = findCodeBlockHeader(host, pre);
+    if (header) {
+      const labelEl = findHeaderLabel(header);
+      const candidate = labelEl ? normalizeLanguage(labelEl.textContent ?? '') : '';
+      if (candidate) return candidate;
+    }
     for (const el of host.querySelectorAll('.code-block-decoration span, .code-block-header span, .snippet-clipboard-content-header span, [class*="code-block-header"] span, [class*="decoration"] span')) {
       if (el.closest('button, pre, code')) continue;
       const candidate = normalizeLanguage(el.textContent ?? '');
@@ -524,6 +563,9 @@ function processRichAlert(quote, isDark) {
 
   const clone = quote.cloneNode(true);
   for (const ownEl of clone.querySelectorAll(`[${OWN}]`)) ownEl.remove();
+  for (const dec of clone.querySelectorAll(':scope > [aria-hidden="true"]')) {
+    if (!dec.textContent.trim()) dec.remove();
+  }
   const cloneFirst = firstTextNode(clone);
   if (cloneFirst) {
     cloneFirst.nodeValue = (cloneFirst.nodeValue ?? '').slice(marker.length);
@@ -619,7 +661,7 @@ function processCode(pre, isDark) {
 }
 function processTask(li) {
   // Support both plain <li>[x] item</li> and Gemini's <li><p>[x] <b>item</b></p></li> (without nested lists/blocks).
-  if (li.querySelector('ul, ol, pre, code-block, table, blockquote, math, .katex')) {
+  if (li.querySelector('ul, ol, pre, code-block, [data-testid="code-block"], table, blockquote, math, .katex')) {
     if (entries.has(li)) remove(li);
     return false;
   }
@@ -633,16 +675,20 @@ function processTask(li) {
   const item = document.createElement('li'); item.className = 'gmr-task';
   const check = document.createElement('input'); check.type = 'checkbox'; check.checked = match[1].toLowerCase() === 'x'; check.disabled = true;
   const clone = li.cloneNode(true);
-  for (const ownEl of clone.querySelectorAll(`[${OWN}]`)) ownEl.remove();
+  for (const ownEl of clone.querySelectorAll(`[${OWN}], [data-hide-from-message-actions]`)) ownEl.remove();
   const cloneFirst = firstTextNode(clone);
   if (cloneFirst) cloneFirst.nodeValue = (cloneFirst.nodeValue ?? '').replace(/^\s*\[[ xX]\]\s+/, '');
   const content = document.createElement('span'); content.className = 'gmr-task-body';
-  const children = [...clone.childNodes];
-  if (children.length === 1 && children[0].nodeType === Node.ELEMENT_NODE && children[0].tagName === 'P') {
-    content.append(...children[0].childNodes);
-  } else {
-    content.append(...children);
+  let children = [...clone.childNodes];
+  while (true) {
+    const meaningful = children.filter(n => n.nodeType !== Node.TEXT_NODE || n.nodeValue.trim());
+    if (meaningful.length === 1 && meaningful[0].nodeType === Node.ELEMENT_NODE && (meaningful[0].tagName === 'DIV' || meaningful[0].tagName === 'P')) {
+      children = [...meaningful[0].childNodes];
+    } else {
+      break;
+    }
   }
+  content.append(...children);
   item.append(check, content);
   install(li, item, key);
   return true;
@@ -650,7 +696,7 @@ function processTask(li) {
 function processGeminiFootnotes(root) {
   // Recover footnotes that Gemini converted into <a href="https://www.google.com/search?q=...">^1</a>.
   for (const p of root.querySelectorAll('p')) {
-    if (isOwn(p) || p.closest('pre, code-block, code, table, blockquote')) continue;
+    if (isOwn(p) || p.closest(EXCLUDED_CONTAINER) || p.closest('pre, code-block, [data-testid="code-block"], code, table, blockquote')) continue;
     const links = [...p.querySelectorAll('a[href^="https://www.google.com/search?"]')].filter(a => !isOwn(a));
     const found = [];
     for (const a of links) {
@@ -723,7 +769,7 @@ function processGeminiFootnotes(root) {
 function processGeminiSearchLinks(root) {
   // Unwrap Gemini's Google Search redirect links when q is a single direct http(s) URL.
   for (const a of root.querySelectorAll('a[href^="https://www.google.com/search?"], a[href^="https://google.com/search?"]')) {
-    if (isOwn(a) || a.closest('pre, code-block, code')) continue;
+    if (isOwn(a) || a.closest(EXCLUDED_CONTAINER) || a.closest('pre, code-block, [data-testid="code-block"], code')) continue;
     const direct = unwrapGeminiSearchUrl(a.getAttribute('href') ?? '');
     if (!direct) continue;
     a.setAttribute('href', direct);
@@ -733,7 +779,7 @@ function processGeminiSearchLinks(root) {
 function processInlineCodeAutoLinks(root) {
   // Restore inline <code> corrupted by Gemini's server-side auto-linker (e.g. `[https://chatgpt.com](https://chatgpt.com)`).
   for (const code of root.querySelectorAll('code')) {
-    if (isOwn(code) || code.closest('pre, code-block')) continue;
+    if (isOwn(code) || code.closest(EXCLUDED_CONTAINER) || code.closest('pre, code-block, [data-testid="code-block"]')) continue;
     const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
     let node;
     while ((node = walker.nextNode())) {
@@ -767,7 +813,7 @@ function linkNodeUrl(node) {
 function processDuplicateLinks(root) {
   // Collapse redundant [https://example.com](https://example.com) pairs into a single link.
   for (const a of [...root.querySelectorAll('a')]) {
-    if (!a.isConnected || a.closest('pre, code-block, code')) continue;
+    if (!a.isConnected || a.closest(EXCLUDED_CONTAINER) || a.closest('pre, code-block, [data-testid="code-block"], code')) continue;
     const host = a.closest('response-element') ?? a.closest('link-block') ?? a;
     if (!host.isConnected || !root.contains(host)) continue;
     const u1 = linkNodeUrl(host);
@@ -813,7 +859,7 @@ function processDuplicateLinks(root) {
   while ((current = walker.nextNode())) {
     if (!current.nodeValue?.includes('](')) continue;
     const parent = current.parentElement;
-    if (!parent || isOwn(parent) || parent.closest('a, pre, code-block, code, script, style')) continue;
+    if (!parent || isOwn(parent) || parent.closest(EXCLUDED_CONTAINER) || parent.closest('a, pre, code-block, [data-testid="code-block"], code, script, style')) continue;
     textNodes.push(current);
   }
   const re = /\[(https?:\/\/[^\s\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
@@ -853,7 +899,7 @@ function process(root, isDark) {
   const grouped = new Set();
   // Preserve native quotes except GitHub alerts (both plain and inline-formatted blockquotes).
   for (const quote of root.querySelectorAll('blockquote')) {
-    if (isOwn(quote) || quote.closest('pre,code-block,table') || quote.parentElement?.closest('blockquote')) continue;
+    if (isOwn(quote) || quote.closest(EXCLUDED_CONTAINER) || quote.closest('pre,code-block,[data-testid="code-block"],table') || quote.parentElement?.closest('blockquote')) continue;
     const lines = [...quote.childNodes].filter(n => n.nodeType !== Node.TEXT_NODE || n.textContent.trim());
     const simple = lines.every(n => n.nodeType === Node.TEXT_NODE || (n.nodeType === Node.ELEMENT_NODE && (n.tagName === 'BR' || (n.tagName === 'P' && plain(n)))));
     const raw = simple ? lines.map(textWithBreaks).join('\n') : '';
@@ -862,75 +908,102 @@ function process(root, isDark) {
     else if (processRichAlert(quote, isDark)) { quote.querySelectorAll('p').forEach(n => grouped.add(n)); }
     else if (entries.has(quote)) remove(quote);
   }
-  // Task list items (including Gemini's <li><p>[x] <b>...</b></p></li> structure).
+  // Task list items (including Gemini's <li><p>[x] <b>...</b></p></li> and new-UI <li><div>...<p>...</p></div></li>).
   for (const li of root.querySelectorAll('li')) {
-    if (isOwn(li) || li.closest('pre, code-block, code, table, math, .katex, .math-inline, .math-block, blockquote')) continue;
+    if (isOwn(li) || li.closest(EXCLUDED_CONTAINER) || li.closest('pre, code-block, [data-testid="code-block"], code, table, math, .katex, .math-inline, .math-block, blockquote')) continue;
     if (processTask(li)) li.querySelectorAll('p').forEach(n => grouped.add(n));
   }
+  const paragraphBlock = p => {
+    const parent = p.parentElement;
+    if (parent && parent !== root && parent.tagName === 'DIV' && !parent.closest(EXCLUDED_CONTAINER)) {
+      const ownChildren = [...parent.children].filter(c => !isOwn(c));
+      if (ownChildren.length === 1 && ownChildren[0] === p) return parent;
+    }
+    return p;
+  };
+  const singlePlainParagraph = node => {
+    if (!node || node.nodeType !== 1 || isOwn(node) || node.closest(EXCLUDED_CONTAINER)) return null;
+    if (node.tagName === 'P') return plain(node) ? node : null;
+    if (node.tagName === 'DIV') {
+      const ownChildren = [...node.children].filter(c => !isOwn(c));
+      if (ownChildren.length === 1 && ownChildren[0].tagName === 'P' && plain(ownChildren[0])) return ownChildren[0];
+    }
+    return null;
+  };
   // Footnote references and definitions must enter one parse, never cross native mixed DOM.
-  for (const parent of new Set([...root.querySelectorAll('p')].map(n => n.parentElement))) {
-    if (!parent || isOwn(parent) || parent.closest('blockquote,pre,code-block,table,li')) continue;
+  for (const parent of new Set([...root.querySelectorAll('p')].map(n => paragraphBlock(n).parentElement))) {
+    if (!parent || isOwn(parent) || parent.closest(EXCLUDED_CONTAINER) || parent.closest('blockquote,pre,code-block,[data-testid="code-block"],table,li')) continue;
     let run = [];
+    let runBlocks = [];
     const flush = () => {
       const text = run.map(textWithBreaks).join('\n\n');
       if (run.length && hasFootnotePair(text) && hasMarkdown(text)) {
         for (const n of run.slice(1)) if (entries.has(n)) remove(n);
-        processPlain(run[0], isDark, run, text); run.forEach(n => grouped.add(n));
+        processPlain(run[0], isDark, runBlocks, text); run.forEach(n => grouped.add(n));
       }
       run = [];
+      runBlocks = [];
     };
     for (const n of parent.children) {
       if (isOwn(n)) continue;
-      if (n.tagName === 'P' && plain(n) && !grouped.has(n)) run.push(n); else flush();
+      const para = singlePlainParagraph(n);
+      if (para && !grouped.has(para)) { run.push(para); runBlocks.push(n); } else flush();
       if (run.length >= 100) flush();
     }
     flush();
   }
   for (const first of root.querySelectorAll('p')) {
-    if (grouped.has(first) || isOwn(first) || !plain(first) || first.closest('pre, code-block, table, math, .katex, blockquote')) continue;
+    if (grouped.has(first) || isOwn(first) || !plain(first) || first.closest(EXCLUDED_CONTAINER) || first.closest('pre, code-block, [data-testid="code-block"], table, math, .katex, blockquote')) continue;
     const firstText = textWithBreaks(first);
     const fence = !hasMarkdown(firstText) && /^ {0,3}(`{3,}|~{3,})/.exec(firstText);
     const table = firstText.includes('|');
     if (!fence && !table) continue;
+    const firstBlock = paragraphBlock(first);
     const run = [first];
-    let next = first.nextElementSibling;
+    const runBlocks = [firstBlock];
+    let next = firstBlock.nextElementSibling;
     while (next && run.length < 100) {
       if (isOwn(next)) { next = next.nextElementSibling; continue; }
-      if (next.tagName !== 'P' || !plain(next)) break;
-      const t = textWithBreaks(next);
+      const para = singlePlainParagraph(next);
+      if (!para) break;
+      const t = textWithBreaks(para);
       if (!fence && !t.includes('|')) break;
-      run.push(next);
+      run.push(para);
+      runBlocks.push(next);
       if (fence && new RegExp('^ {0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$', 'm').test(t)) break;
       next = next.nextElementSibling;
     }
     const combined = run.map(textWithBreaks).join('\n');
     if (run.length > 1 && hasMarkdown(combined) && (fence || /^\s*\|?\s*:?-{3,}:?\s*\|/m.test(combined))) {
       for (const n of run.slice(1)) if (entries.has(n)) remove(n);
-      processPlain(first, isDark, run); run.forEach(n => grouped.add(n));
+      processPlain(first, isDark, runBlocks, combined); run.forEach(n => grouped.add(n));
     }
   }
   for (const el of root.querySelectorAll('p')) {
-    if (grouped.has(el) || isOwn(el) || el.closest('pre, code-block, code, table, math, .katex, .math-inline, .math-block, blockquote')) continue;
+    if (grouped.has(el) || isOwn(el) || el.closest(EXCLUDED_CONTAINER) || el.closest('pre, code-block, [data-testid="code-block"], code, table, math, .katex, .math-inline, .math-block, blockquote')) continue;
     if (plain(el)) processPlain(el, isDark); else if (entries.has(el) && !entries.get(el).key.startsWith('gfn:')) remove(el);
   }
   processGeminiFootnotes(root);
   processGeminiSearchLinks(root);
   processInlineCodeAutoLinks(root);
   processDuplicateLinks(root);
-  // Defer Mermaid rendering while Gemini is still streaming this response (aria-busy="true"),
-  // with an inactivity fallback so diagrams still render if aria-busy is never cleared.
-  const isBusy = root.getAttribute('aria-busy') === 'true' || Boolean(root.closest('[aria-busy="true"]'));
+  // Defer Mermaid rendering while Gemini is still streaming this response (aria-busy="true" or non-settled turn status),
+  // with an inactivity fallback so diagrams still render if busy state is never cleared.
+  const turnStatus = root.closest('section[data-test-id="model-response"]')?.getAttribute('data-turn-status');
+  const isBusy = root.getAttribute('aria-busy') === 'true'
+    || Boolean(root.closest('[aria-busy="true"]'))
+    || (turnStatus != null && turnStatus !== 'settled');
   if (isBusy) {
-    if (root.querySelector('pre')) scheduleBusyFallback(root);
+    if ([...root.querySelectorAll('pre')].some(pre => isResponseCodePre(pre, root))) scheduleBusyFallback(root);
   } else {
     clearBusyFallback(root);
-    for (const pre of root.querySelectorAll('pre')) if (!isOwn(pre)) processCode(pre, isDark);
+    for (const pre of root.querySelectorAll('pre')) if (isResponseCodePre(pre, root)) processCode(pre, isDark);
   }
 }
 function add(root) {
-  if (!root || isOwn(root) || root.closest('user-query')) return;
+  if (!root || isOwn(root) || root.closest(USER_QUERY)) return;
   const outer = root.parentElement?.closest(ROOT);
-  pending.add(outer && !isOwn(outer) && !outer.closest('user-query') ? outer : root);
+  pending.add(outer && !isOwn(outer) && !outer.closest(USER_QUERY) ? outer : root);
 }
 function schedule() {
   if (timer) return;
@@ -986,7 +1059,7 @@ new MutationObserver(records => {
     }
   }
   if (shouldSchedule) schedule();
-}).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-busy'] });
+}).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-busy', 'data-turn-status'] });
 
 const themeObserver = new MutationObserver(onThemeMaybeChanged);
 themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme'] });
