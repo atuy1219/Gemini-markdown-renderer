@@ -106,13 +106,13 @@ MD --&gt; OK</code></pre>
         <div data-model-response-turn-id="r_new_ui_1">
           <div data-inline-copy-host="">
             <div><p id="new-ui-inline" class="x9f619 xeuugli" dir="ltr"><span class="x1ghz6dp x1717udv x17kjdy0">++新UI挿入++ と 2^16^</span></p></div>
-            <div><p id="new-ui-fn-ref" class="x9f619" dir="ltr"><span class="x1ghz6dp x1717udv">Ref[^newfn].</span></p></div>
-            <div><p id="new-ui-fn-def" class="x9f619" dir="ltr"><span class="x1ghz6dp x1717udv">[^newfn]: New UI footnote.</span></p></div>
             <section data-test-id="confirmation-action-card" id="new-ui-confirm-card">
               <p id="new-ui-card-p"><span class="x1ghz6dp">++card-raw++</span></p>
               <pre id="new-ui-card-pre"><code>flowchart LR
 ToolA --&gt; ToolB</code></pre>
             </section>
+            <div><p id="new-ui-fn-ref" class="x9f619" dir="ltr"><span class="x1ghz6dp x1717udv">Ref[^newfn].</span></p></div>
+            <div><p id="new-ui-fn-def" class="x9f619" dir="ltr"><span class="x1ghz6dp x1717udv">[^newfn]: New UI footnote.</span></p></div>
             <blockquote id="new-ui-alert" class="x1ghz6dp" dir="ltr">
               <div aria-hidden="true" class="x9f619 x10l6tqk" style="--x-width: 1.3px;"></div>
               <div class="x9f619">
